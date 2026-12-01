@@ -1,3 +1,20 @@
+# Release Notes — ohd v0.3.1
+
+> 发布日期：2026-12-01 · 相对 `v0.3.0`（`6490f00`）
+
+---
+
+### 概要
+
+- **补齐 Native 版图像能力（零 JVM 依赖闭环）**：
+  - [ImageAnnotateNative.kt](ohd-image/src/nativeMain/kotlin/ohd/image/ImageAnnotateNative.kt)：纯 Kotlin 实现网格线、十字准星、Box 边框与 3×5 点阵数字坐标标签。
+  - [GifWriterNative.kt](ohd-image/src/nativeMain/kotlin/ohd/image/GifWriterNative.kt)：纯 Kotlin 实现 GIF89a 多帧合成（支持 `maxWidth` 缩放、`maxFrames` 抽样、216 色调色板与 LZW 编码）。
+  - [ImageOpsNative.kt](ohd-image/src/nativeMain/kotlin/ohd/image/ImageOpsNative.kt)：支持 `ImageTranscode.to` 及非 8-bit PNG 解码兜底（macOS 走 `sips`，Linux 自动回退 `ffmpeg` / `convert`）。
+- **`ohd shot` 默认改用 JPEG**：无标注且未显式指定 `.png` 时，设备端默认使用 `snapshot_display -t jpeg`（真机实测单次截图耗时 722ms → 507ms，体积减小 ~40%）；需要标注或显式 `.png` 时自动走无损 PNG 链路。
+- **新增 Native 图像单测**：`ImageOpsNativeTest` 覆盖标注、GIF 合成、JPEG 转码与非 PNG 解码兜底。
+
+---
+
 # Release Notes — ohd v0.3.0
 
 > 发布日期：2026-12-01 · 相对 `v0.2.0`（`267ac37`）

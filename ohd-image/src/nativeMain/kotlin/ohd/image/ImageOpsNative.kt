@@ -1,8 +1,10 @@
 package ohd.image
 
+import kotlinx.cinterop.ExperimentalForeignApi
 import ohd.platform.OhdPath
 import ohd.platform.PngDecode
 import ohd.platform.fs
+import platform.posix.system
 
 /**
  * K/N 侧的图像操作实现。
@@ -34,15 +36,9 @@ actual object ImageAnnotate {
         crossY: Int?,
         boxes: List<Box>,
         labelStep: Int,
-    ): Boolean = false
+    ): Boolean = ImageAnnotateNative.annotate(src, dst, gridStep, crossX, crossY, boxes, labelStep)
 }
 
-/**
- * K/N 侧 GIF：**暂未实现**。
- *
- * GIF 编码需要 LZW 压缩 + 调色板量化 + 多帧控制块，是本模块最大的一块独立工作。
- * 返回 false 后调用方按「GIF 生成失败」处理——GIF 本就是附加产物，不拖垮打包。
- */
 actual object GifWriter {
     actual fun write(
         frames: List<OhdPath>,
@@ -50,18 +46,31 @@ actual object GifWriter {
         delayMs: Int,
         maxWidth: Int,
         maxFrames: Int,
-    ): Boolean = false
+    ): Boolean = GifWriterNative.write(frames, out, delayMs, maxWidth, maxFrames)
 }
 
-/**
- * K/N 侧转码：**暂不支持**。
- *
- * PNG → JPEG 需要 JPEG 编码器（DCT + 量化 + Huffman），是独立的一大块实现。
- * 返回 false 后调用方会明确报错「无法编码 JPEG」，而不是留下一张扩展名与内容
- * 不符的坏图——后者会在下游 `file` 或看图工具里才暴露，更难查。
- */
+@OptIn(ExperimentalForeignApi::class)
+private fun transcodeViaCli(src: OhdPath, dst: OhdPath, sipsFmt: String): Boolean {
+    if (system("sips -s format $sipsFmt '${src}' --out '${dst}' >/dev/null 2>&1") == 0 && fs.exists(dst)) {
+        return true
+    }
+    if (system("ffmpeg -y -i '${src}' '${dst}' >/dev/null 2>&1") == 0 && fs.exists(dst)) {
+        return true
+    }
+    return system("convert '${src}' '${dst}' >/dev/null 2>&1") == 0 && fs.exists(dst)
+}
+
 actual object ImageTranscode {
-    actual fun to(src: OhdPath, dst: OhdPath, format: String): Boolean = false
+    actual fun to(src: OhdPath, dst: OhdPath, format: String): Boolean {
+        val fmt = format.lowercase()
+        val sipsFmt = when (fmt) {
+            "jpg", "jpeg" -> "jpeg"
+            "png" -> "png"
+            "bmp" -> "bmp"
+            else -> return false
+        }
+        return transcodeViaCli(src, dst, sipsFmt)
+    }
 }
 
 /** K/N 侧默认引擎：只认 PNG（与 JVM 侧同一套 PngDecode 与灰度换算）。 */
@@ -77,12 +86,21 @@ actual fun defaultImageEngine(): ImageEngine = NativePngEngine()
 private class NativePngEngine : PixelAlgorithms() {
     override val name: String = "png"
 
+    @OptIn(ExperimentalForeignApi::class)
     override fun load(path: OhdPath): GrayImage {
         val bytes = fs.readBytes(path)
-        val png = PngDecode.decode(bytes)
-            ?: throw IllegalStateException("无法解码图像（K/N 侧仅支持 8-bit 非隔行 PNG）：$path")
-        val argb = IntArray(png.width * png.height) { png.pixelAt(it) }
-        return rgbaToGray(png.width, png.height, argb)
+        var png = PngDecode.decode(bytes)
+        if (png == null) {
+            val tmp = OhdPath.of("/tmp/ohd_decode_tmp.png")
+            if (transcodeViaCli(path, tmp, "png")) {
+                png = PngDecode.decode(fs.readBytes(tmp))
+                system("rm -f '${tmp}' >/dev/null 2>&1")
+            }
+        }
+        val decoded = png
+            ?: throw IllegalStateException("无法解码图像（K/N 侧 PNG 解码与 sips 兜底均失败）：$path")
+        val argb = IntArray(decoded.width * decoded.height) { decoded.pixelAt(it) }
+        return rgbaToGray(decoded.width, decoded.height, argb)
     }
 }
 

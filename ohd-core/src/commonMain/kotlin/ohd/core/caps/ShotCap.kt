@@ -28,12 +28,18 @@ class ShotCap : Capability {
         val started = Env.nowMillis()
         val hdc = Hdcs.forDevice(ctx)
         val session = Hdcs.session(ctx, "shot")
-        val shot = DeviceOps.snapshot(hdc, session, displayId = ctx.options.str("display")?.toIntOrNull())
-
         val grid = ctx.options.int("grid", 0)
         val cross = ctx.options.str("cross")
         val wantBoxes = ctx.options.bool("boxes")
         val outPath = ctx.options.str("out")?.let { OhdPath.of(it) }
+        val willAnnotate = (grid > 0 || cross != null || wantBoxes)
+        val wantPng = willAnnotate || (outPath?.fileName?.toString()?.lowercase()?.endsWith(".png") == true)
+        val shot = DeviceOps.snapshot(
+            hdc,
+            session,
+            displayId = ctx.options.str("display")?.toIntOrNull(),
+            format = if (wantPng) DeviceOps.ShotFormat.PNG else DeviceOps.ShotFormat.JPEG,
+        )
 
         var crossX: Int? = null
         var crossY: Int? = null
@@ -63,18 +69,17 @@ class ShotCap : Capability {
         } else {
             outPath?.also { dst ->
                 val n = (dst.fileName?.toString() ?: "").lowercase()
-                // 设备侧现在默认直接出 PNG，后缀一致就原样搬，避免无谓重编码
-                if (n.endsWith(".png")) {
+                val srcIsPng = shot.file.toString().lowercase().endsWith(".png")
+                val dstIsPng = n.endsWith(".png")
+                if (srcIsPng == dstIsPng) {
                     fs.copy(shot.file, dst, replaceExisting = true)
                 } else {
-                    // 用户点名要 .jpeg/.jpg：必须真转码，否则文件名与内容不符。
-                    // 转码能力收在 ImageTranscode 里（JVM 走 ImageIO，K/N 暂不支持），
-                    // 这里不再直接碰 AWT。
-                    if (!ImageTranscode.to(shot.file, dst, "jpeg")) {
+                    val targetFmt = if (dstIsPng) "png" else "jpeg"
+                    if (!ImageTranscode.to(shot.file, dst, targetFmt)) {
                         throw OhdError(
                             ExitCode.UNSUPPORTED,
-                            "无法编码 JPEG：$dst",
-                            "改回 --out <x>.png 可避免转码",
+                            "无法编码 ${targetFmt.uppercase()}：$dst",
+                            "改回与源图一致的后缀可避免转码",
                         )
                     }
                 }
