@@ -37,9 +37,9 @@ class GoCap : Capability {
     override val name = "go"
     override val summary = "按文本认路点击并可选验标（多页缓存 + 世界地图）"
     override val usage = """
-        ohd go --grep <地标> [--expect <下一屏地标>] [--light] [--bundle <包名>] [--ability EntryAbility]
+        ohd go --grep <地标> [--expect <下一屏地标>] [--bundle <包名>] [--ability EntryAbility]
                [--scene <列表场景名>] [--index N] [--any] [--fresh] [--force] [--no-map-first]
-               [--timeout 2s] [--settle 400ms] [--double|--long]
+               [--timeout 1.5s] [--settle 200ms] [--double|--long]
                [--scroll-find] [--max-swipes 12] [--swipe-dir up]
 
         地图坐标捷径默认开启（命中跳过点前 dump，实测单步 10.9s → 2.4s）。
@@ -48,7 +48,7 @@ class GoCap : Capability {
     override val example =
         "ohd go --grep 多实例测试 --expect 关闭A --bundle com.tencent.compose"
     override val accepts: Set<String> = setOf(
-        "ability", "any", "bundle", "double", "expect", "force", "fresh", "grep", "index", "light", "long",
+        "ability", "any", "bundle", "double", "expect", "force", "fresh", "grep", "index", "long",
         "map-first", "no-map-first", "max-swipes", "scene", "scroll-find", "settle", "swipe-dir", "timeout",
         "type", "id",
     )
@@ -58,19 +58,23 @@ class GoCap : Capability {
         val grep = ctx.options.str("grep")
             ?: throw OhdError(ExitCode.USAGE, "需要 --grep <地标>", example)
         val expect = ctx.options.str("expect")
-        val light = ctx.options.bool("light")
         val clickableOnly = !ctx.options.bool("any")
         val index = ctx.options.values["index"]?.let { ctx.options.int("index", 0) }
         val scrollFind = ctx.options.bool("scroll-find")
         val defaultTimeout = when {
             scrollFind -> "45s"
-            light && expect != null -> "1.5s"
+            expect != null -> "1.5s"
             else -> "2s"
         }
         val defaultMaxSwipes = if (scrollFind) 12 else 6
         val timeoutMs = parseDurationMs(ctx.options.str("timeout") ?: defaultTimeout)
+        val defaultSettle = when {
+            Env.getRaw("OHD_SETTLE_MS") != null -> "${Env.getRaw("OHD_SETTLE_MS")}ms"
+            Env.getRaw("OHD_NO_ANIM") == "1" -> "0ms"
+            else -> "200ms"
+        }
         val settleMs = parseDurationMs(
-            ctx.options.str("settle") ?: if (light) "200ms" else "400ms",
+            ctx.options.str("settle") ?: defaultSettle,
         )
         val maxSwipes = ctx.options.int("max-swipes", defaultMaxSwipes).coerceIn(0, 40)
         val swipeDir = ctx.options.str("swipe-dir") ?: "up"
@@ -380,7 +384,7 @@ class GoCap : Capability {
             // 期限下调：原来强行 coerceAtLeast(2000)，即使调用方给了更短的 --timeout 也会被
             // 拖到 2s。但 pollUntil 是「命中即返回」，期限只影响失败时的等待上限；
             // 界面切换实测 ≤2 次 dump（~900ms）就够，故下限降到 1200ms（light 800ms）。
-            val expectTimeout = if (light) timeoutMs.coerceAtLeast(800) else timeoutMs.coerceAtLeast(1_200)
+            val expectTimeout = timeoutMs.coerceAtLeast(800)
             fun sampleExpect(): Boolean? {
                 // 走 LayoutCache 而非裸 captureLayout：验标抓到的树必须进缓存，
                 // 否则紧接着的 observePage / findMapTap 会再抓一次同屏（每次 433ms）。
@@ -402,14 +406,10 @@ class GoCap : Capability {
                 toPageId = page.id
                 return true
             }
-            expectOk = if (light) {
-                UiNav.pollLight(expectTimeout, maxDumps = 2, sample = ::sampleExpect) == true
-            } else {
-                UiNav.pollUntil(expectTimeout, sample = ::sampleExpect) == true
-            }
+            expectOk = UiNav.pollLight(expectTimeout, maxDumps = 2, sample = ::sampleExpect) == true
             expectMs = Env.nowMillis() - tExpect
             if (!expectOk) {
-                ctx.out.note("EXPECT_MISS", "warn", "点后未见「$expect」" + if (light) "（light≤2 dump）" else "")
+                ctx.out.note("EXPECT_MISS", "warn", "点后未见「$expect」（≤2 dump）")
                 if (mapFirstHit) {
                     WorldMap.invalidateItemCoords(mapBundle, mapTapPageId ?: banFrom, tapLabel)
                     ctx.out.note("MAP_STALE", "warn", "已作废地图坐标「$tapLabel」，下次将 dump 认路")
@@ -528,7 +528,6 @@ class GoCap : Capability {
                     (if (batchUsed > 0) " atlas批量$batchUsed" else "") +
                     (if (swipes > 0) " 总滑$swipes" else "") +
                     (if (expect != null) " →「$expect」" else "") +
-                    (if (light) " light" else "") +
                     (if (expect != null) " expect=${expectMs}ms" else "") +
                     " 地图${mapPages}页 ${elapsed}ms",
             )
@@ -619,21 +618,20 @@ class GoCap : Capability {
  */
 class WaitCap : Capability {
     override val name = "wait"
-    override val summary = "轮询直到地标出现/消失；当前页缓存优先；--light 最多 2 次 dump"
+    override val summary = "轮询直到地标出现/消失；当前页缓存优先；最多 2 次 dump"
     override val usage =
-        "ohd wait --grep <地标> [--light] [--timeout 2s] [--absent] [--clickable] [--any] [--fresh] [--bundle <包名>]"
-    override val example = "ohd wait --grep 返回 --timeout 2s"
+        "ohd wait --grep <地标> [--timeout 1.5s] [--absent] [--clickable] [--any] [--fresh] [--bundle <包名>]"
+    override val example = "ohd wait --grep 返回 --timeout 1.5s"
     override val accepts: Set<String> = setOf(
-        "ability", "absent", "any", "bundle", "clickable", "fresh", "grep", "light", "timeout",
+        "ability", "absent", "any", "bundle", "clickable", "fresh", "grep", "timeout",
     )
 
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val grep = ctx.options.str("grep")
             ?: throw OhdError(ExitCode.USAGE, "需要 --grep <地标>", example)
-        val light = ctx.options.bool("light")
         val timeoutMs = parseDurationMs(
-            ctx.options.str("timeout") ?: if (light) "1.5s" else "2s",
+            ctx.options.str("timeout") ?: "1.5s",
         )
         val absent = ctx.options.bool("absent")
         val fresh = ctx.options.bool("fresh")
@@ -652,7 +650,7 @@ class WaitCap : Capability {
                 if (UiNav.anyMatch(cached, grep, clickableOnly)) {
                     return finishWait(
                         ctx, grep, absent, Env.nowMillis() - started,
-                        "cache:${LayoutCache.current(hdc)?.pageId}", light,
+                        "cache:${LayoutCache.current(hdc)?.pageId}",
                     )
                 }
             }
@@ -670,20 +668,16 @@ class WaitCap : Capability {
                 else -> null
             }
         }
-        val hit = if (light) {
-            UiNav.pollLight(timeoutMs, maxDumps = 2, sample = ::sampleWait)
-        } else {
-            UiNav.pollUntil(timeoutMs, sample = ::sampleWait)
-        }
+        val hit = UiNav.pollLight(timeoutMs, maxDumps = 2, sample = ::sampleWait)
         val elapsed = Env.nowMillis() - started
         if (hit != true) {
             val want = if (absent) "消失" else "出现"
             throw OhdError(
                 ExitCode.ASSERT_FAILED,
-                "wait 超时：期望「$grep」$want（${elapsed}ms${if (light) ", light" else ""}）",
+                "wait 超时：期望「$grep」$want（${elapsed}ms）",
             )
         }
-        return finishWait(ctx, grep, absent, elapsed, layoutSource, light)
+        return finishWait(ctx, grep, absent, elapsed, layoutSource)
     }
 
     private fun finishWait(
@@ -692,7 +686,6 @@ class WaitCap : Capability {
         absent: Boolean,
         elapsed: Long,
         source: String,
-        light: Boolean = false,
     ): Int {
         if (ctx.out.jsonMode) {
             ctx.out.finish(
@@ -701,15 +694,13 @@ class WaitCap : Capability {
                     put("grep", grep)
                     put("absent", absent)
                     put("layoutSource", source)
-                    put("light", light)
                     put("elapsedMs", elapsed)
                 },
                 elapsed,
             )
         } else {
             ctx.out.info(
-                "wait OK：「$grep」${if (absent) "已消失" else "已出现"} [$source]" +
-                    (if (light) " light" else "") + " ${elapsed}ms",
+                "wait OK：「$grep」${if (absent) "已消失" else "已出现"} [$source] ${elapsed}ms",
             )
         }
         return ExitCode.OK
@@ -718,27 +709,31 @@ class WaitCap : Capability {
 
 /**
  * 系统 Back + 可选验标。比裸 `input key Back` 多：LayoutCache/WorldMap 弹栈 + 确认回到目标页。
- * `--light`：最多 2 次 dump，适合高速进退环。
+ * 最多 2 次 dump，适合高速进退环。
  */
 class BackCap : Capability {
     override val name = "back"
-    override val summary = "系统 Back 并可选验标（弹栈 + 世界地图；--light 少 dump）"
+    override val summary = "系统 Back 并可选验标（弹栈 + 世界地图；≤2 dump）"
     override val usage =
-        "ohd back [--expect <地标>] [--light] [--bundle <包名>] [--timeout 2s] [--settle 200ms]"
-    override val example = "ohd back --expect '1500 Text' --light --bundle com.tencent.compose"
+        "ohd back [--expect <地标>] [--bundle <包名>] [--timeout 1.5s] [--settle 150ms]"
+    override val example = "ohd back --expect '1500 Text' --bundle com.tencent.compose"
     override val accepts: Set<String> = setOf(
-        "ability", "bundle", "expect", "light", "settle", "timeout",
+        "ability", "bundle", "expect", "settle", "timeout",
     )
 
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val expect = ctx.options.str("expect")
-        val light = ctx.options.bool("light")
         val timeoutMs = parseDurationMs(
-            ctx.options.str("timeout") ?: if (light) "1.5s" else "2s",
+            ctx.options.str("timeout") ?: "1.5s",
         )
+        val defaultSettle = when {
+            Env.getRaw("OHD_SETTLE_MS") != null -> "${Env.getRaw("OHD_SETTLE_MS")}ms"
+            Env.getRaw("OHD_NO_ANIM") == "1" -> "0ms"
+            else -> "150ms"
+        }
         val settleMs = parseDurationMs(
-            ctx.options.str("settle") ?: if (light) "150ms" else "300ms",
+            ctx.options.str("settle") ?: defaultSettle,
         )
         val bundle = ctx.options.str("bundle")
         val mapBundle = bundle ?: Env.getRaw("OHD_BUNDLE") ?: "com.tencent.compose"
@@ -771,11 +766,7 @@ class BackCap : Capability {
                 WorldMap.observePage(mapBundle, flat, landmark = expect)
                 return true
             }
-            val ok = if (light) {
-                UiNav.pollLight(timeoutMs, maxDumps = 2, sample = ::sampleBack) == true
-            } else {
-                UiNav.pollUntil(timeoutMs.coerceAtLeast(1_000), sample = ::sampleBack) == true
-            }
+            val ok = UiNav.pollLight(timeoutMs, maxDumps = 2, sample = ::sampleBack) == true
             expectMs = Env.nowMillis() - t0
             if (!ok) {
                 ctx.out.note("EXPECT_MISS", "warn", "Back 后未见「$expect」")
@@ -793,7 +784,6 @@ class BackCap : Capability {
                 "back", true,
                 buildJsonObject {
                     put("expect", expect ?: "")
-                    put("light", light)
                     put("restoredPage", restored ?: "")
                     put("expectMs", expectMs)
                     put("elapsedMs", elapsed)
@@ -805,9 +795,91 @@ class BackCap : Capability {
                 "back OK" +
                     (if (restored != null) " →cache:$restored" else "") +
                     (if (expect != null) " →「$expect」 expect=${expectMs}ms" else "") +
-                    (if (light) " light" else "") +
                     " ${elapsed}ms",
             )
+        }
+        return ExitCode.OK
+    }
+}
+
+/**
+ * 单进程内循环执行 `go` + `back`，复用内存中的 WorldMap / LayoutCache / pidCache，
+ * 消除外层 shell 循环的进程冷启动与重复磁盘 I/O。
+ */
+class LoopCap : Capability {
+    override val name = "loop"
+    override val summary = "单进程内循环 go + back（内存复用地图与缓存）"
+    override val usage =
+        "ohd loop --grep <地标> [--expect <目标地标>] [--back-expect <返回地标>] [--rounds 8] [--sleep-ms 0] [--bundle <包名>] [--settle 0ms]"
+    override val example =
+        "ohd loop --grep 多实例测试 --expect 关闭A --back-expect 多实例测试 --rounds 8 --bundle com.tencent.compose"
+    override val accepts: Set<String> = setOf(
+        "ability", "any", "back-expect", "bundle", "expect", "fresh", "grep", "index",
+        "rounds", "settle", "sleep-ms", "timeout",
+    )
+
+    override fun run(ctx: RunContext): Int {
+        val started = Env.nowMillis()
+        val grep = ctx.options.str("grep")
+            ?: throw OhdError(ExitCode.USAGE, "需要 --grep <地标>", example)
+        val rounds = ctx.options.int("rounds", 8).coerceAtLeast(1)
+        val sleepMs = ctx.options.int("sleep-ms", 0).coerceAtLeast(0).toLong()
+        val backExpect = ctx.options.str("back-expect")
+
+        val goValues = ctx.options.values.toMutableMap().apply {
+            remove("rounds")
+            remove("sleep-ms")
+            remove("back-expect")
+        }
+        val goFlags = ctx.options.flags - setOf("rounds", "sleep-ms", "back-expect")
+        val goCtx = RunContext(
+            env = ctx.env,
+            out = ctx.out,
+            options = ohd.core.Options(goValues, goFlags, ctx.options.positionals),
+            cwd = ctx.cwd,
+            sessionRoot = ctx.sessionRoot,
+            archive = ctx.archive,
+        )
+
+        val backValues = buildMap<String, String> {
+            ctx.options.str("bundle")?.let { put("bundle", it) }
+            ctx.options.str("ability")?.let { put("ability", it) }
+            ctx.options.str("settle")?.let { put("settle", it) }
+            ctx.options.str("timeout")?.let { put("timeout", it) }
+            if (backExpect != null) put("expect", backExpect)
+        }
+        val backCtx = RunContext(
+            env = ctx.env,
+            out = ctx.out,
+            options = ohd.core.Options(backValues, emptySet<String>(), emptyList<String>()),
+            cwd = ctx.cwd,
+            sessionRoot = ctx.sessionRoot,
+            archive = ctx.archive,
+        )
+
+        val goCap = GoCap()
+        val backCap = BackCap()
+        for (i in 1..rounds) {
+            ctx.out.info("=== loop $i/$rounds: go $grep ===")
+            goCap.run(goCtx)
+            ctx.out.info("=== loop $i/$rounds: back ===")
+            backCap.run(backCtx)
+            if (sleepMs > 0) Env.sleepMillis(sleepMs)
+        }
+
+        val elapsed = Env.nowMillis() - started
+        if (ctx.out.jsonMode) {
+            ctx.out.finish(
+                "loop", true,
+                buildJsonObject {
+                    put("grep", grep)
+                    put("rounds", rounds)
+                    put("elapsedMs", elapsed)
+                },
+                elapsed,
+            )
+        } else {
+            ctx.out.info("loop OK：完成 $rounds 轮，总耗时 ${elapsed}ms")
         }
         return ExitCode.OK
     }

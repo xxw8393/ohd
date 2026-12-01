@@ -32,6 +32,69 @@ class WorldMapTest {
         )
     }
 
+    /**
+     * Compose DisplayItem：父 Button(可点) + 子 Text(同名不可点)。flat 后序若后写覆盖，
+     * 地图会只剩 Text → map-first(clickableOnly) 全丢。必须保住 Button 中心。
+     */
+    @Test
+    fun sameLabelPrefersClickableButtonOverTextChild() {
+        WorldMap.clear(bundle)
+        val buttonThenText = listOf(
+            LayoutNode(
+                text = "字重扫·缓存上限", id = null, type = "Button", description = null,
+                bounds = Rect(56, 2414, 422, 2727),
+                clickable = true, enabled = true, visible = true,
+                bundleName = null, depth = 10,
+            ),
+            LayoutNode(
+                text = "字重扫·缓存上限", id = null, type = "Text", description = null,
+                bounds = Rect(77, 2642, 401, 2726),
+                clickable = false, enabled = true, visible = true,
+                bundleName = null, depth = 11,
+            ),
+        )
+        val page = WorldMap.observePage(bundle, buttonThenText, sceneSwipes = 0)
+        // 凑够 coordsStable（无同场景对照时需 seen>=2）
+        WorldMap.observePage(bundle, buttonThenText)
+
+        val item = WorldMap.load(bundle).pages[page.id]!!.items
+            .single { it.label == "字重扫·缓存上限" }
+        assertTrue(item.clickable, "同名去重后应保留可点 Button，而不是子 Text")
+        assertEquals(239, item.centerX)
+        assertEquals(2570, item.centerY, "中心应是 Button，不是 Text 的 2684")
+
+        val tap = assertNotNull(
+            WorldMap.findMapTap(bundle, "字重扫·缓存上限", page.id, clickableOnly = true),
+            "clickableOnly map-first 应能命中",
+        )
+        assertEquals(2570, tap.item.centerY)
+    }
+
+    /** Text 先于 Button 出现在 flat 时，同样应被可点节点替换。 */
+    @Test
+    fun sameLabelClickableWinsEvenIfTextAppearsFirst() {
+        WorldMap.clear(bundle)
+        val textThenButton = listOf(
+            LayoutNode(
+                text = "混排对照", id = null, type = "Text", description = null,
+                bounds = Rect(100, 2200, 300, 2300),
+                clickable = false, enabled = true, visible = true,
+                bundleName = null, depth = 11,
+            ),
+            LayoutNode(
+                text = "混排对照", id = null, type = "Button", description = null,
+                bounds = Rect(50, 2100, 350, 2400),
+                clickable = true, enabled = true, visible = true,
+                bundleName = null, depth = 10,
+            ),
+        )
+        val page = WorldMap.observePage(bundle, textThenButton)
+        val item = WorldMap.load(bundle).pages[page.id]!!.items.single { it.label == "混排对照" }
+        assertTrue(item.clickable)
+        assertEquals(200, item.centerX)
+        assertEquals(2250, item.centerY)
+    }
+
     @Test
     fun observeLearnPlanAndPersist() {
         WorldMap.clear(bundle)

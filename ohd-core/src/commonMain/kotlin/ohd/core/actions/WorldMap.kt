@@ -1228,7 +1228,7 @@ object WorldMap {
             if (SceneSignature.isNoiseLabel(label)) continue
             val key = label.lowercase()
             val b = n.bounds
-            out[key] = Item(
+            val candidate = Item(
                 label = label.take(80),
                 swipesFromTop = swipesFromTop,
                 approxPixelsY = swipesFromTop?.times(swipePixels),
@@ -1236,8 +1236,24 @@ object WorldMap {
                 centerY = b?.centerY,
                 clickable = n.clickable,
             )
+            // 同名常见「父 Button 可点 + 子 Text 不可点」。flat 后序会把 Text 盖掉
+            // Button；map-first 默认 clickableOnly 就会当「没坐标」。可点优先。
+            out[key] = preferClickableItem(out[key], candidate)
         }
         return out.values.toList()
+    }
+
+    /**
+     * 同名去重：可点胜不可点（保住 Button 中心，不让子 Text 覆盖）。
+     * 可点性相同时取 [neu]（更新鲜的一次观测）。
+     */
+    private fun preferClickableItem(old: Item?, neu: Item): Item {
+        if (old == null) return neu
+        return when {
+            neu.clickable && !old.clickable -> neu
+            !neu.clickable && old.clickable -> old
+            else -> neu
+        }
     }
 
     private fun mergeItems(old: List<Item>, neu: List<Item>): List<Item> {
@@ -1254,14 +1270,22 @@ object WorldMap {
                     // 而且 mergeItems 每轮都推进 lastSeenMs 会让墓碑自己失效。
                     // 复活的唯一出口是下面 sameSpot == false（元素换了位置）。
                     val dead = o.coordsInvalidatedAt > 0L
-                    val sameSpot = n.centerX == null || (n.centerX == o.centerX && n.centerY == o.centerY)
+                    // 坐标取可点侧：避免 Text 中心 OR 出 clickable=true 却仍点偏。
+                    val preferNewCoords = when {
+                        n.clickable && !o.clickable -> true
+                        !n.clickable && o.clickable -> false
+                        else -> true
+                    }
+                    val mergedX = if (preferNewCoords) n.centerX ?: o.centerX else o.centerX ?: n.centerX
+                    val mergedY = if (preferNewCoords) n.centerY ?: o.centerY else o.centerY ?: n.centerY
+                    val sameSpot = n.centerX == null || (mergedX == o.centerX && mergedY == o.centerY)
                     val revive = !dead || !sameSpot
                     Item(
-                        label = n.label,
+                        label = if (preferNewCoords) n.label else o.label,
                         swipesFromTop = minNullable(o.swipesFromTop, n.swipesFromTop),
                         approxPixelsY = minNullable(o.approxPixelsY, n.approxPixelsY),
-                        centerX = n.centerX ?: o.centerX,
-                        centerY = n.centerY ?: o.centerY,
+                        centerX = mergedX,
+                        centerY = mergedY,
                         clickable = n.clickable || o.clickable,
                         lastSeenMs = maxOf(o.lastSeenMs, n.lastSeenMs),
                         coordsInvalidatedAt = if (revive) 0L else o.coordsInvalidatedAt,

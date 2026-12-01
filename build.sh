@@ -19,10 +19,13 @@ PREFIX="${PREFIX:-$HOME/.local/bin}"
 DO_BUILD=1
 
 # ---- 参数解析（子命令 + 两个选项，保持极简）----
+MODE="${OHD_MODE:-all}"
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) PREFIX="$2"; shift 2 ;;
+    --mode) MODE="$2"; shift 2 ;;
+    --mode=*) MODE="${1#*=}"; shift ;;
     --no-build) DO_BUILD=0; shift ;;
     -h|--help) awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) CMD="$1"; shift ;;
@@ -30,23 +33,37 @@ while [ $# -gt 0 ]; do
 done
 CMD="${CMD:-build}"
 
+NATIVE_BIN="$ROOT/dist/native/ohd"
+JVM_LIB="$ROOT/dist/jvm/lib"
+
 build() {
-  echo "==> 构建（installDist）"
-  "$DIST/build.sh"
-  local lib="$ROOT/ohd-cli/build/install/ohd/lib"
-  [ -d "$lib" ] || { echo "构建结束但找不到产物：$lib" >&2; exit 1; }
-  echo "产物：$lib"
+  echo "==> 构建（mode=${MODE}）"
+  "$DIST/build.sh" --mode "$MODE"
+  if [ "$MODE" = "native" ] || [ "$MODE" = "all" ]; then
+    if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+      [ -x "$NATIVE_BIN" ] || { echo "构建结束但找不到 native 产物：$NATIVE_BIN" >&2; exit 1; }
+      echo "Native 产物：$NATIVE_BIN"
+    fi
+  fi
+  if [ "$MODE" = "jvm" ] || [ "$MODE" = "all" ]; then
+    [ -d "$JVM_LIB" ] || { echo "构建结束但找不到 JVM 产物：$JVM_LIB" >&2; exit 1; }
+    echo "JVM 产物：$JVM_LIB"
+  fi
 }
 
-# 为什么写包装而不是软链：dist/ohd 用 BASH_SOURCE 定位自身目录再找 ../../ohd-cli/build/install/ohd/lib，
-# 软链会让它解析到 ~/.local/bin 这一层，从而找不到 jar。包装脚本把真实路径写死，稳定。
 install_ohd() {
   if [ "$DO_BUILD" = "1" ]; then build; fi
   local target="$PREFIX/ohd"
   mkdir -p "$PREFIX"
-  printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$DIST/ohd" > "$target"
-  chmod +x "$target"
-  echo "==> 已安装：$target → $DIST/ohd"
+  if [ "$MODE" != "jvm" ] && [ -x "$NATIVE_BIN" ]; then
+    cp "$NATIVE_BIN" "$target"
+    chmod +x "$target"
+    echo "==> 已安装（native）：$target"
+  else
+    printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$DIST/ohd" > "$target"
+    chmod +x "$target"
+    echo "==> 已安装（JVM）：$target → $DIST/ohd"
+  fi
   case ":$PATH:" in
     *":$PREFIX:"*) echo "可直接用：ohd --help" ;;
     *) echo "提示：$PREFIX 不在 PATH 里，把下面这行加进 shell 配置后重开终端："

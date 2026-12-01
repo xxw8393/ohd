@@ -23,5 +23,46 @@ if [ -z "$GRADLE_BIN" ] || [ ! -x "$GRADLE_BIN" ]; then
   exit 1
 fi
 
-echo "使用 gradle: $GRADLE_BIN"
-exec "$GRADLE_BIN" -p "$ROOT" --no-daemon installDist "$@"
+MODE="${OHD_MODE:-all}"
+EXTRA_ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mode) MODE="$2"; shift 2 ;;
+    --mode=*) MODE="${1#*=}"; shift ;;
+    *) EXTRA_ARGS+=("$1"); shift ;;
+  esac
+done
+
+TASKS=()
+case "$MODE" in
+  native)
+    TASKS+=(":ohd-cli:linkReleaseExecutableMacosArm64")
+    ;;
+  jvm)
+    TASKS+=("installDist")
+    ;;
+  all)
+    if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+      TASKS+=(":ohd-cli:linkReleaseExecutableMacosArm64")
+    fi
+    TASKS+=("installDist")
+    ;;
+  *)
+    echo "未知 --mode: $MODE（可选：all / native / jvm）" >&2
+    exit 2
+    ;;
+esac
+
+echo "使用 gradle: $GRADLE_BIN (mode=$MODE)"
+"$GRADLE_BIN" -p "$ROOT" --no-daemon "${TASKS[@]}" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
+
+if [ -x "$ROOT/ohd-cli/build/bin/macosArm64/releaseExecutable/ohd.kexe" ]; then
+  mkdir -p "$ROOT/dist/native"
+  cp "$ROOT/ohd-cli/build/bin/macosArm64/releaseExecutable/ohd.kexe" "$ROOT/dist/native/ohd"
+  chmod +x "$ROOT/dist/native/ohd"
+fi
+if [ -d "$ROOT/ohd-cli/build/install/ohd/lib" ]; then
+  mkdir -p "$ROOT/dist/jvm"
+  rm -rf "$ROOT/dist/jvm/lib"
+  cp -R "$ROOT/ohd-cli/build/install/ohd/lib" "$ROOT/dist/jvm/lib"
+fi

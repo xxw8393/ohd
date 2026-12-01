@@ -192,14 +192,14 @@ internal object UsageDocs {
         ),
         "go" to listOf(
             "ohd go --grep 多实例测试 --expect 返回 --bundle com.tencent.compose" to "亮屏+前台；写入世界地图边；失败 exit 4",
-            "ohd go --map-first --grep 多实例测试 --expect 关闭A --light" to "用地图坐标点，跳过点前 dump；必须 --expect",
-            "ohd go --grep 1500 Text --expect 'Compose1500Text Item' --light" to "轻量验标：最多 2 次 dump，确认页首元素即过",
+            "ohd go --map-first --grep 多实例测试 --expect 关闭A" to "用地图坐标点，跳过点前 dump；必须 --expect",
+            "ohd go --grep 1500 Text --expect 'Compose1500Text Item'" to "轻量验标：最多 2 次 dump，确认页首元素即过",
             "ohd go --grep GPU Texture --scroll-find --scene home" to "滑找学习 atlas+地图 item 滑次；下次批量滑",
             "ohd go --grep progressive --index 0 --fresh" to "多命中须 --index；--fresh 只清 LayoutCache（地图按页更新坐标）",
         ),
         "back" to listOf(
-            "ohd back --expect '1500 Text' --light --bundle com.tencent.compose" to "系统 Back + 验标（弹栈/地图）；light≤2 dump",
-            "ohd back --expect 返回" to "完整轮询验标",
+            "ohd back --expect '1500 Text' --bundle com.tencent.compose" to "系统 Back + 验标（弹栈/地图，≤2 dump）",
+            "ohd back --expect 返回" to "Back + 验标",
         ),
         "map" to listOf(
             "ohd map show --bundle com.tencent.compose" to "看已跑过的页/边/item 滑次与 crash 禁令（~/.ohd/worldmap/）",
@@ -210,7 +210,7 @@ internal object UsageDocs {
         ),
         "wait" to listOf(
             "ohd wait --grep 返回 --timeout 2s" to "短轮询等地标（缓存优先）；替代 sleep",
-            "ohd wait --grep 'Compose1500Text Item' --light" to "轻量：最多 2 次 dump，高速环用",
+            "ohd wait --grep 'Compose1500Text Item'" to "轻量：最多 2 次 dump，高速环用",
             "ohd wait --grep 加载中 --absent --timeout 3s" to "等到文案消失（消失必须 dump 确认）",
         ),
         "input" to listOf(

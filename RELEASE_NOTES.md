@@ -1,3 +1,18 @@
+# Release Notes — ohd v0.3.0
+
+> 发布日期：2026-12-01 · 相对 `v0.2.0`（`267ac37`）
+
+---
+
+### 概要
+
+- **轻量验标成为默认路径**：移除 `--light` 开关与冗长轮询分支，`go` / `wait` / `back` 默认采用 `≤2` 次 dump、短 `settle`（`go` 200ms / `back` 150ms）与短超时（1.5s），兼顾速度与可靠性。
+- **无动画 / 自定义 `settle` 配置**：支持环境变量 `OHD_NO_ANIM=1`（默认 `settle` 降为 `0ms`）与 `OHD_SETTLE_MS=<毫秒>`，也可继续用 `--settle` 显式覆盖。
+- **单进程内循环命令 `ohd loop`**：支持在单进程内连续执行 `go` + `back`（`--rounds` / `--back-expect` / `--sleep-ms`），`WorldMap`、`LayoutCache`、`pidCache` 全程内存复用。
+- **双端分目录构建**：`build.sh` 与 `dist/build.sh` 默认同时产出 Native（`dist/native/ohd`）与 JVM（`dist/jvm/lib`），支持 `--mode all|native|jvm` 按需单独构建，`install` 默认安装 Native 二进制。
+
+---
+
 # Release Notes — ohd v0.2.0
 
 > 发布日期：2026-11-27 · 相对 `v0.1.0`（`3a3b6dc`）

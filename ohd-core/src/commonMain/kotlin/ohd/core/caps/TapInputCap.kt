@@ -19,7 +19,7 @@ class TapCap : Capability {
     override val usage = "ohd tap <x> <y> [--double] [--long] [--json]\n        ohd tap --grep <地标> …（等价 ohd go，见 ohd go --help）"
     override val example = "ohd tap 640 1200 --long"
     override val accepts: Set<String> = setOf(
-        "ability", "any", "bundle", "double", "expect", "fresh", "grep", "index", "light", "long",
+        "ability", "any", "bundle", "double", "expect", "fresh", "grep", "index", "long",
         "max-swipes", "scene", "scroll-find", "settle", "swipe-dir", "timeout", "type", "id",
     )
 

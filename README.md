@@ -57,11 +57,15 @@ dist\build.bat             # 只构建（Windows）
 | 变量 | 作用 |
 |---|---|
 | `OHD_FORCE_JVM=1` | 强制走 JVM（对比性能、或排查「原生特有」问题） |
+| `OHD_NO_AUTO_JVM=1` | 关掉「缺能力自动 JVM」；命中降级项时仍走 native 并明确失败 |
 | `OHD_NATIVE_TARGET=linuxX64` | 指定原生 target（默认按 `uname` 推断） |
 
-原生版相对 JVM 版**仅三项降级**，且都明确报错而非产出坏图：
-图像标注图（`shot --grid/--boxes`）、GIF 合成（`video`/`bundle` 的 replay.gif）、
-视频帧解码（`video` 内嵌帧）。其余功能完全等价。需要这三项请用 JVM 版。
+原生版相对 JVM 版**仅三项降级**：
+图像标注图（`shot --grid/--boxes/--cross`）、GIF 合成（`video` / `bundle` / `replay --record` 的 replay.gif）、
+视频帧解码（`video`）。
+
+经 `dist/ohd`（及 `~/.local/bin/ohd` → 该脚本）启动时：**命中上述参数会自动改走 JVM**，stderr 有一行提示；
+其余命令仍优先 native。若用 `install-native.sh` 把 `ohd` 直接链到 `.kexe`，则无此自动切换，需手动 `OHD_FORCE_JVM=1` 或改回 `dist/ohd`。
 
 ## 快速验证
 

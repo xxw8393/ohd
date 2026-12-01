@@ -136,6 +136,7 @@ private fun caps(): Map<String, Capability> = linkedMapOf(
     "go" to GoCap(),
     "wait" to WaitCap(),
     "back" to BackCap(),
+    "loop" to ohd.core.caps.LoopCap(),
     "map" to MapCap(),
     "input" to InputCap(),
     "replay" to ReplayCap(),
