@@ -188,7 +188,7 @@ object DeviceOps {
         if (!recv.ok) {
             throw OhdError(ExitCode.TIMEOUT, "recv layout 失败：${recv.text().take(300)}")
         }
-        val roots = LayoutParser.parseFile(local)
+        var roots = LayoutParser.parseFile(local)
         session?.register(local, "layout")
         // `-b` 指定的包不在前台时，dumpLayout 依然 rc=0，但只产出一棵退化空树：
         //   {"attributes":{"bounds":"[0,0][0,0]","text":"","type":""},"children":[]}
@@ -206,12 +206,31 @@ object DeviceOps {
         //
         // 故空树只作为**降级信号**：重试一次仍空，才去问一次 aa dump -a 定论；
         // 前台确实是目标包，就当作瞬时空窗继续返回（上层会重试或按空处理）。
-        if (filter.isNotEmpty() && isEmptyForegroundProbe(roots) && !foregroundMatches(hdc, bundle)) {
-            throw OhdError(
-                ExitCode.ASSERT_FAILED,
-                "前台不是 $bundle（dumpLayout -b 返回空树，且 aa dump -a 未报该包在前台）",
-                "先手动打开应用，或检查 --bundle / --ability",
-            )
+        if (filter.isNotEmpty() && isEmptyForegroundProbe(roots)) {
+            // 观察到空树时，先按注释承诺「重试一次」：界面重建/窗口未 attach 的
+            // 瞬时空窗重 dump 往往就能拿到真实界面。少了这一步，`go --scroll-find`
+            // 会在应用确实前台时被判成「前台不是 X」而中止。
+            repeat(2) { attempt ->
+                if (!isEmptyForegroundProbe(roots)) return@repeat
+                Env.sleepMillis(if (attempt == 0) 150L else 400L)
+                val retryRemote = "$TMP/layout-${Env.nowMillis()}-r$attempt.json"
+                if (!hdc.shell(cmd.replace(remote, retryRemote), 30_000).ok) return@repeat
+                val retryLocal = session?.nextPath("layout", "json")
+                    ?: fs.createTempFile("ohd-layout-", ".json")
+                if (!hdc.recv(retryRemote, retryLocal, 60_000).ok) return@repeat
+                val retryRoots = LayoutParser.parseFile(retryLocal)
+                if (!isEmptyForegroundProbe(retryRoots)) {
+                    roots = retryRoots
+                    session?.register(retryLocal, "layout")
+                }
+            }
+            if (isEmptyForegroundProbe(roots) && !foregroundMatches(hdc, bundle)) {
+                throw OhdError(
+                    ExitCode.ASSERT_FAILED,
+                    "前台不是 $bundle（dumpLayout -b 重试后仍空树，且 aa dump -a 未报该包在前台）",
+                    "先手动打开应用，或检查 --bundle / --ability",
+                )
+            }
         }
         return LayoutCapture(roots, local)
     }

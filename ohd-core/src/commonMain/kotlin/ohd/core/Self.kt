@@ -17,14 +17,23 @@ import ohd.platform.RuntimeInfo
 object Self {
 
     /** 发行包入口脚本/可执行文件。 */
-    fun command(): String? = runCatching {
-        val cp = RuntimeInfo.classpath ?: return null
-        val first = cp.split(Env.pathSeparator).firstOrNull() ?: return null
-        val root = OhdPath.of(first).toAbsolutePath().parent?.parent ?: return null
-        listOf(root.resolve("bin").resolve("ohd"), root.resolve("ohd"))
-            .firstOrNull { fs.isExecutable(it) }
-            ?.toString()
-    }.getOrNull() ?: Env.getRaw("OHD_SELF")?.takeIf { it.isNotBlank() }
+    fun command(): String? {
+        // 1. 原生可执行：直接拿进程自身路径（native 没有 classpath）。
+        RuntimeInfo.executablePath()?.let { self ->
+            if (fs.isExecutable(self)) return self.toString()
+        }
+        // 2. 发行包入口扫描（JVM 形态：<root>/bin/ohd 或 <root>/ohd）。
+        runCatching {
+            val cp = RuntimeInfo.classpath ?: return@runCatching null
+            val first = cp.split(Env.pathSeparator).firstOrNull() ?: return@runCatching null
+            val root = OhdPath.of(first).toAbsolutePath().parent?.parent ?: return@runCatching null
+            listOf(root.resolve("bin").resolve("ohd"), root.resolve("ohd"))
+                .firstOrNull { fs.isExecutable(it) }
+                ?.toString()
+        }.getOrNull()?.let { return it }
+        // 3. 显式覆盖。
+        return Env.getRaw("OHD_SELF")?.takeIf { it.isNotBlank() }
+    }
 
     /** 子进程启动前缀（不含能力名与参数）；拿不到返回 null。 */
     fun launchArgv(): List<String>? {
