@@ -274,6 +274,12 @@ class MonkeyCap : Capability {
             if (hilogProc == null) ctx.out.note("HILOG_OFF", "warn", "日志流启动失败，仅保留崩溃现场")
         }
 
+        if (hdc.platform == Platform.OHOS && durationMs > 0L) {
+            val wakeMs = (durationMs + 60_000L).coerceAtLeast(60_000L)
+            hdc.shell("power-shell wakeup; power-shell timeout -o $wakeMs")
+            onExitCleanup { hdc.shell("power-shell timeout -r") }
+        }
+
         var before = Faults.list(session, hdc)
         val replay = ReplayCap()
         val events = mutableListOf<String>()
