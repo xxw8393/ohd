@@ -218,7 +218,8 @@ class MonitorCap : Capability {
                 }
 
                 val remain = intervalMs - (Env.nowMillis() - t0)
-                if (remain > 0 && i < total) Env.sleepMillis(minOf(remain, maxOf(0, deadline - Env.nowMillis())))
+                val sleepMs = if (remain > 0) remain else 200L
+                if (i < total) Env.sleepMillis(minOf(sleepMs, maxOf(0, deadline - Env.nowMillis())))
             }
         } finally {
             runCatching { csvWriter?.close() }
