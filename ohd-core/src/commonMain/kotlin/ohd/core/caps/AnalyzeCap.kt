@@ -30,6 +30,8 @@ class AnalyzeCap : Capability {
     override val example = "ohd analyze --top 20 --json"
     override val accepts: Set<String> = setOf("top")
 
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val dir = CaseFacts.locate(ctx.options.positionals.firstOrNull())

@@ -27,6 +27,9 @@ class DiffCap : Capability {
     override val example = "ohd diff --baseline a.png --current b.png --threshold 8 --allow-ratio 0.01"
     override val accepts: Set<String> = setOf("allow-ratio", "baseline", "current", "max-changed", "out", "threshold", "tile")
 
+    /** 也接受 `ohd diff a.png b.png`（CLI 层会翻成 --baseline/--current）。 */
+    override val maxPositionals = 2
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val baselineArg = ctx.options.str("baseline")

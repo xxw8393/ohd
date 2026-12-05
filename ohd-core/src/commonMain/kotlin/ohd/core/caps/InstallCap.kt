@@ -24,6 +24,8 @@ class InstallCap : Capability {
     override val example = "ohd install /path/app-signed.hap --keep-data"
     override val accepts: Set<String> = setOf("keep-data", "json")
 
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val p = ctx.options.positionals.firstOrNull()
             ?: throw OhdError(
@@ -94,6 +96,9 @@ class AbCap : Capability {
     override val usage = "ohd ab --a <hapA> --b <hapB> --bundle pkg [--soak 2m] [--every 5s] [--seed N] [--json]"
     override val example = "ohd ab --a a.hap --b b.hap --bundle com.tencent.compose --soak 2m --every 5s"
     override val accepts: Set<String> = setOf("a", "b", "bundle", "soak", "every", "seed", "json")
+
+    /** 也接受 `ohd ab a.hap b.hap`（CLI 层会翻成 --a/--b）。 */
+    override val maxPositionals = 2
 
     private data class Metrics(
         val label: String,

@@ -26,9 +26,12 @@ private val OHOS_FAULT_NAME_RE = Regex("""[a-z]+-[A-Za-z0-9._]+-\d+-\d{14}.*""")
 class CrashCap : Capability {
     override val name = "crash"
     override val summary = "抓崩溃：列故障文件 / 取最新一条 / 解析 reason 与栈"
-    override val usage = "ohd crash [--list] [--name <file>] [--details] [--limit N] [--json]"
+    override val usage = "ohd crash [list|latest|<faultlog>] [--name <file>] [--details] [--limit N] [--json]"
     override val example = "ohd crash --list --details --limit 20"
     override val accepts: Set<String> = setOf("details", "limit", "list", "name")
+
+    /** `list` / `latest` / 直接给故障文件名。 */
+    override val maxPositionals = 1
 
     private val base = "hidumper -s 1201 -a '-p Faultlogger"
 
@@ -37,8 +40,13 @@ class CrashCap : Capability {
         val hdc = Hdcs.forDevice(ctx)
         val session = Hdcs.session(ctx, "crash")
 
-        val listOnly = ctx.options.bool("list")
+        // 位置参数支持 `crash list` / `crash latest` / `crash <faultlog>` 三种自然写法；
+        // 以前它们会被静默忽略，只跑默认的「最新一条」。
+        val pos = ctx.options.positionals.firstOrNull()
+        val isList = pos.equals("list", ignoreCase = true) || pos.equals("ls", ignoreCase = true)
+        val listOnly = ctx.options.bool("list") || isList
         val explicit = ctx.options.str("name")
+            ?: pos?.takeIf { !isList && !it.equals("latest", ignoreCase = true) }
         val names = fetchList(ctx, hdc, session)
         // 显式 --name 时不要求列表非空：用户可能直接指定一个不在当前列表里的历史报告
         if (names.isEmpty() && explicit == null) {

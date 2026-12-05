@@ -8,6 +8,7 @@ import ohd.core.Capability
 import ohd.core.ExitCode
 import ohd.core.OhdError
 import ohd.core.RunContext
+import ohd.core.Suggest
 import ohd.core.ext.Extensions
 import ohd.platform.fs
 import ohd.platform.Env
@@ -35,7 +36,7 @@ class ExtCap : Capability {
         val found = Extensions.discover(cwd)
 
         return when (sub) {
-            "list" -> {
+            "list", "ls" -> {
                 if (ctx.out.jsonMode) {
                     ctx.out.finish("ext", true, buildJsonObject {
                         put("count", found.size)
@@ -134,11 +135,19 @@ class ExtCap : Capability {
                 Extensions.exec(e, raw.drop(2), env(ctx))
             }
 
-            else -> throw OhdError(
-                ExitCode.USAGE,
-                "未知子命令：$sub",
-                "ohd ext list | path | which <名称> | docs <名称> | run <名称> [参数...]",
-            )
+            else -> {
+                // `ohd ext <扩展名> [参数...]` 是自然写法，等价于 `ohd ext run <扩展名>`。
+                // rawArgs 从子命令开始（不含 ext），故这里是 drop(1)。
+                found[sub]?.let { e -> return Extensions.exec(e, ctx.rawArgs.drop(1), env(ctx)) }
+                val subs = listOf("list", "path", "which", "docs", "run")
+                throw OhdError(
+                    ExitCode.USAGE,
+                    "未知子命令：$sub",
+                    Suggest.forSubcommand(sub, subs)?.let {
+                        "你是不是想用 $it？\nohd ext list | path | which <名称> | docs <名称> | run <名称> [参数...]"
+                    } ?: "ohd ext list | path | which <名称> | docs <名称> | run <名称> [参数...]",
+                )
+            }
         }
     }
 

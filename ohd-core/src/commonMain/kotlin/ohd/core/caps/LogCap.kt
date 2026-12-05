@@ -14,6 +14,7 @@ import ohd.core.logCompressOf
 import ohd.core.logFileSuffix
 import ohd.core.logSink
 import ohd.core.ExitCode
+import ohd.core.Suggest
 import ohd.core.Hdcs
 import ohd.core.Self
 import ohd.core.OhdError
@@ -52,6 +53,9 @@ class LogCap : Capability {
             "no-compress", "log-compress", "open",
         )
 
+    /** 子命令 + `save <文件>`；隐藏的 `__pump <文件>` 也算两个。 */
+    override val maxPositionals = 2
+
     private val subcommands = listOf("start", "stop", "snap", "count", "save", "ls")
 
     override fun run(ctx: RunContext): Int {
@@ -65,10 +69,15 @@ class LogCap : Capability {
             "snap" -> snap(ctx)
             "count" -> count(ctx)
             "save" -> save(ctx)
-            "ls" -> ls(ctx)
+            "ls", "list" -> ls(ctx)
             // 隐藏子命令：由 start 拉起的后台泵进程，跨进程持有日志流
             "__pump" -> pumpDaemon(ctx)
-            else -> throw OhdError(ExitCode.USAGE, "未知子命令：$sub", "可用：${subcommands.joinToString("/")}")
+            else -> throw OhdError(
+                ExitCode.USAGE,
+                "未知子命令：$sub",
+                Suggest.forSubcommand(sub, subcommands)?.let { "你是不是想用 $it？可用：${subcommands.joinToString("/")}" }
+                    ?: "可用：${subcommands.joinToString("/")}",
+            )
         }
     }
 

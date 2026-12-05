@@ -173,7 +173,13 @@ class Options(
         if (name in flags) return true
         // 仅当调用方查的是肯定名时，才认 --no-<name> 作否定
         if (!name.startsWith("no-") && ("no-$name" in flags || "no-$name" in values)) return false
-        values[name]?.let { return it.equals("true", ignoreCase = true) }
+        values[name]?.let { raw ->
+            return when (raw.trim().lowercase()) {
+                "true", "1", "yes", "on" -> true
+                "false", "0", "no", "off" -> false
+                else -> default
+            }
+        }
         return default
     }
     /**
@@ -229,6 +235,17 @@ interface Capability {
 
     /** 参数全放行：只有「转发给子进程」的能力（如 ext）才该打开，其余能力仍需白名单。 */
     val passthrough: Boolean get() = false
+
+    /**
+     * 位置参数上限。默认 0：本能力不接收位置参数，多给就报错。
+     *
+     * 静默忽略多余位置参数是「盲用失败」的主要来源：
+     * `ohd bundle <目录>`、`ohd mem com.x`、`ohd tap x y z` 都会看起来成功，
+     * 实际用的是默认行为。宁可报错并提示该用哪个 `--选项`。
+     *
+     * 子命令类能力按「子命令 + 参数」计；可变参数用 [Int.MAX_VALUE]。
+     */
+    val maxPositionals: Int get() = 0
 
     /**
      * `--help` 里附带的整条示例。参数表只回答「有哪些开关」，示例回答「怎么组合」——

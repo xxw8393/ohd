@@ -13,6 +13,7 @@ import ohd.core.OhdError
 import ohd.core.Options
 import ohd.core.Out
 import ohd.core.RunContext
+import ohd.core.Suggest
 import ohd.core.caps.AnalyzeCap
 import ohd.core.caps.TriageCap
 import ohd.core.caps.BundleCap
@@ -77,6 +78,59 @@ private val BOOL_FLAGS = setOf(
     // go 的地图捷径默认开启，故需同时认否定式；两者都必须在这里，
     // 否则 `--map-first --grep x` 会把 `--grep` 当成它的值吞掉。
     "map-first", "no-map-first",
+    // 能力级布尔开关也必须登记：否则 `--clickable 设置` 会把「设置」当成 clickable 的值，
+    // 结果过滤条件丢失、界面还照常输出。新增布尔开关时同步加到这里。
+    "absent", "allow-mismatch", "any", "boxes", "clear", "clickable", "cpufreq", "details",
+    "double", "enabled", "force", "fresh", "full", "keep-a11y", "keep-data", "keep-going",
+    "latest", "list", "long", "no-auto-so", "no-dma", "no-hilog", "no-home-settle",
+    "no-keep-a11y", "no-push", "no-sampler", "no-stay-in-app", "no-worldmap",
+    "platform-audit", "record", "reverify", "rich", "scroll-find", "show-dmabuf",
+)
+
+/**
+ * 布尔选项后面可以跟这些字面量：`--json yes` / `--clickable=true` 都按布尔处理。
+ *
+ * 刻意不含 `1`/`0`：`ohd tap --double 1 2` 里的 1、2 是坐标，
+ * 不能因为长得像布尔值就被开关吞掉。
+ */
+private val BOOLEAN_LITERALS = setOf("true", "false", "yes", "no", "on", "off")
+
+/** 需要值的全局选项：漏写值时必须报错，不能退化成「看起来生效了的开关」。 */
+private val GLOBAL_OPTIONS = setOf(
+    "json", "hdc", "llvm", "color", "no-color", "ascii", "session-root", "archive", "no-archive",
+    "device", "debug", "help", "h", "log-compress", "platform", "adb", "all", "ext-timeout", "ext-mem", "ext-max-lines",
+)
+
+/**
+ * 所有「必须带值」的选项名（全局 + 各能力）。
+ *
+ * 解析器无法仅凭 token 判断 `--grep` 是漏了值还是本来就该当开关，
+ * 所以这里维护一份取值选项清单：出现在 [Parsed.flags] 里就说明漏了值。
+ * 与 [BOOL_FLAGS] 及能力里的布尔开关名**互不重叠**（新增选项时保持这条约定）。
+ */
+private val VALUED_OPTIONS = setOf(
+    // 全局
+    "hdc", "llvm", "adb", "platform", "session-root", "log-compress", "color",
+    "ext-timeout", "ext-mem", "ext-max-lines", "device",
+    // 目标与设备
+    "bundle", "pid", "ability", "package", "abi", "a", "b",
+    // 时长与节奏
+    "duration", "fps", "interval", "count", "every", "check-every", "sample-every",
+    "sample-period", "stagnate", "layout-ttl", "batch", "max-steps", "seed",
+    "until-stable", "stable-eps", "metrics", "rounds", "sleep-ms", "event-mask", "weights",
+    // 观测范围
+    "top", "limit", "since", "tail", "depth", "grep", "type", "id", "display",
+    // 截图与对比
+    "grid", "cross", "baseline", "current", "threshold", "tile", "allow-ratio", "max-changed",
+    // 日志
+    "tag", "match", "exclude", "filter", "max-size", "file",
+    // 动作
+    "script", "step-delay", "wait-timeout", "open", "a11y-ping-every", "home-settle", "home-text",
+    "avoid-text", "scene", "swipe-dir", "max-swipes", "expect", "settle", "timeout", "index",
+    "max-restarts", "drive", "role", "track", "binary", "remote-dir", "back-expect",
+    // 崩溃与符号化
+    "crash", "so-dir", "hap", "steps", "name", "out", "session", "soak", "map", "coords",
+    "algo", "to", "max-pages", "min-kb", "max",
 )
 
 fun main(args: Array<String>) {
@@ -99,6 +153,134 @@ fun main(args: Array<String>) {
     }
     exitProcess(code)
 }
+
+/** `ohd help [capability]`：和 `ohd <capability> --help` 等价。 */
+private fun helpCommand(target: String?): Int {
+    if (target == null || target == "help") {
+        printGlobalHelp()
+        return ExitCode.OK
+    }
+    caps()[target]?.let {
+        println(UsageDocs.render(it))
+        return ExitCode.OK
+    }
+    val cwd = OhdPath.of("").toAbsolutePath()
+    Extensions.discover(cwd)[target]?.let {
+        printExtensionHelp(it)
+        return ExitCode.OK
+    }
+    Stdio.errLine("x 未知能力：$target")
+    Suggest.forCapability(target, caps().keys)?.let { Stdio.errLine("  -> 你是不是想用 ohd $it？") }
+    Stdio.errLine("  看全部能力：ohd --help")
+    return ExitCode.USAGE
+}
+
+/** 把单个位置参数一眼能确定的语义翻成对应选项，避免「静默忽略」。 */
+private val LANDMARK_CAPS = setOf("go", "wait", "back", "tap", "tree")
+
+internal fun applyPositionalShortcuts(cap: Capability, parsed: Parsed) {
+    // `ohd diff a.png b.png` / `ohd ab a.hap b.hap`：两个位置参数的语义唯一，直接翻成对应选项
+    if (parsed.positionals.size == 2 && "a" !in parsed.values && "b" !in parsed.values) {
+        val (x, y) = parsed.positionals
+        when {
+            cap.name == "diff" && looksLikeImage(x) && looksLikeImage(y) &&
+                "baseline" !in parsed.values && "current" !in parsed.values -> {
+                parsed.values["baseline"] = x
+                parsed.values["current"] = y
+                parsed.positionals.clear()
+                if (!parsed.flags.contains("json")) Stdio.errLine("· 两个位置参数按 --baseline / --current 处理")
+                return
+            }
+            cap.name == "ab" && looksLikeHap(x) && looksLikeHap(y) -> {
+                parsed.values["a"] = x
+                parsed.values["b"] = y
+                parsed.positionals.clear()
+                if (!parsed.flags.contains("json")) Stdio.errLine("· 两个位置参数按 --a / --b 处理")
+                return
+            }
+        }
+    }
+    // `ohd map go 设置` / `ohd map path 设置`：第二个位置参数就是目标页。
+    if (cap.name == "map" && parsed.positionals.size == 2 && "to" !in parsed.values) {
+        val sub = parsed.positionals[0].lowercase()
+        if (sub == "path" || sub == "go") {
+            val target = parsed.positionals[1]
+            parsed.values["to"] = target
+            parsed.positionals.removeAt(1)
+            if (!parsed.flags.contains("json")) Stdio.errLine("· 位置参数「$target」按 --to 处理")
+            return
+        }
+    }
+    val one = parsed.positionals.singleOrNull() ?: return
+    fun take(option: String) {
+        if (parsed.values.containsKey(option)) return
+        parsed.values[option] = one
+        parsed.positionals.clear()
+        // JSON 消费方只看 stdout；这条说明放 stderr，不影响解析
+        if (!parsed.flags.contains("json")) Stdio.errLine("· 位置参数「$one」按 --$option 处理")
+    }
+    when {
+        // back 的验标参数叫 --expect，不叫 --grep
+        cap.name == "back" && "expect" in cap.accepts &&
+            one.toIntOrNull() == null && !looksLikePackageName(one) -> take("expect")
+        cap.name in LANDMARK_CAPS && "grep" in cap.accepts &&
+            one.toIntOrNull() == null && !looksLikePackageName(one) -> take("grep")
+        // `ohd monkey 10m` / `ohd video 30s`：带单位的时长语义唯一。
+        // 不带单位的数字不猜（可能是坐标/条数），留给「多余位置参数」报错。
+        "duration" in cap.accepts && DURATION_ARG.matches(one) -> take("duration")
+        cap.name == "bundle" && "session" in cap.accepts &&
+            (looksLikePath(one) || fs.isDirectory(OhdPath.of(one))) -> take("session")
+        looksLikePackageName(one) && "bundle" in cap.accepts -> take("bundle")
+        // 只有截图能力的「一张图」明确是输出路径；diff 的 --out 是热力图，别抢它的位置参数
+        cap.name == "shot" && looksLikeImage(one) && "out" in cap.accepts -> take("out")
+    }
+}
+
+/** 单横长选项（`-grep`）的统一报错：给出正确写法和最接近的选项名。 */
+private fun reportMalformedOption(bad: String) {
+    Stdio.errLine("x 选项写法不对：$bad")
+    val allOptions = caps().values.flatMap { it.accepts } + GLOBAL_OPTIONS
+    Suggest.forOption(bad.substring(1), allOptions)?.let {
+        Stdio.errLine("  -> 你是不是想用 --$it？")
+    }
+    Stdio.errLine("  长选项要写两个短横：--${bad.substring(1)}")
+}
+
+/** 多余位置参数时给一句「该用哪个选项」，比只列用法更快回到正轨。 */
+private fun positionalHint(cap: Capability): String? = when {
+    cap.name == "tap" -> "坐标只要两个：ohd tap <x> <y>；按地标点击用 ohd go --grep <地标>"
+    cap.name == "diff" -> "两张图用 --baseline <a> --current <b>"
+    cap.name == "ab" -> "两个包用 --a <旧.hap> --b <新.hap>"
+    cap.name == "video" -> "输出文件用 --out <x.mp4|gif|webp>；时长用 --duration"
+    "grep" in cap.accepts -> "要按文本/地标过滤？用 --grep <文本>"
+    "expect" in cap.accepts -> "返回后要验的地标用 --expect <地标>"
+    "duration" in cap.accepts -> "时长用 --duration <10m|2h|10h>"
+    "bundle" in cap.accepts -> "给包名请用 --bundle <包名>"
+    "session" in cap.accepts -> "指定会话目录请用 --session <dir>"
+    "to" in cap.accepts -> "目标页/地标用 --to <名称>（例：ohd map go --to \"GPU Texture\"）"
+    "crash" in cap.accepts -> "指定故障文件请用 --crash <file>"
+    "out" in cap.accepts -> "指定输出路径请用 --out <path>"
+    else -> null
+}
+
+/** 带单位的时长（`10m` / `500ms` / `2h`），用于把裸位置参数认成 --duration。 */
+private val DURATION_ARG = Regex("""^\d+(?:\.\d+)?(?:ms|s|m|min|h|hr|d|w)$""")
+
+private fun looksLikePackageName(s: String): Boolean =
+    s.matches(Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$"""))
+
+private fun looksLikeImage(s: String): Boolean {
+    val lower = s.lowercase()
+    return lower.endsWith(".png") || lower.endsWith(".jpg") ||
+        lower.endsWith(".jpeg") || lower.endsWith(".webp")
+}
+
+private fun looksLikeHap(s: String): Boolean {
+    val lower = s.lowercase()
+    return lower.endsWith(".hap") || lower.endsWith(".app") || lower.endsWith(".apk") || lower.endsWith(".ipa")
+}
+
+private fun looksLikePath(s: String): Boolean = s.contains('/') || s.contains('\\')
 
 /** 用法错误后的兜底说明：hint 已经写了用法/示例就不再重复，只补「完整帮助」入口。 */
 private fun printUsageHint(args: Array<String>, hint: String?) {
@@ -173,7 +355,34 @@ private fun dispatch(argv: List<String>): Int {
 
     val capName = parsed.capability
     if (capName == null) {
+        // 没有能力名时也要拦住 `ohd --device` / `ohd -grep`：以前会直接打帮助并 exit 0，
+        // 用户以为参数生效了。
+        val bad = parsed.malformed.firstOrNull()
+        if (bad != null) {
+            reportMalformedOption(bad)
+            return ExitCode.USAGE
+        }
+        val missing = parsed.flags.filter { it in VALUED_OPTIONS && it in GLOBAL_OPTIONS }
+        if (missing.isNotEmpty()) {
+            Stdio.errLine("x 选项 --${missing.first()} 缺少值")
+            Stdio.errLine("  例：--${missing.first()} <值>")
+            Stdio.errLine("  看全部能力：ohd --help")
+            return ExitCode.USAGE
+        }
         printGlobalHelp()
+        return ExitCode.OK
+    }
+
+    // `ohd help [cap]` 与 `ohd <cap> help` 是最常见的手滑写法：
+    // 前者以前被当成未知能力，后者会把 help 当位置参数静默跑一遍真实命令。
+    // 必须在设备分发之前处理，否则配了多台设备会把帮助打印 N 遍。
+    val earlyCap = caps()[capName]
+    if (capName == "help") return helpCommand(parsed.positionals.firstOrNull())
+    // ext 虽是透传能力，`ohd ext help` 仍应给 ext 自己的帮助，而不是「未知子命令 help」。
+    if (earlyCap != null && (capName == "ext" || !earlyCap.passthrough) &&
+        parsed.positionals.firstOrNull() == "help"
+    ) {
+        println(UsageDocs.render(earlyCap))
         return ExitCode.OK
     }
 
@@ -189,14 +398,23 @@ private fun dispatch(argv: List<String>): Int {
         if (configured.size > 1) return runOnAllDevices(argv, parsed, capName, configured)
     }
 
-    val cap = caps()[capName]
+    val cap = earlyCap
     if (cap == null) {
         // 内置能力优先；没命中再看扩展目录里有没有同名脚本
         val cwd = OhdPath.of("").toAbsolutePath()
         val ext = Extensions.discover(cwd)[capName]
         if (ext == null) {
+            // `ohd -grep 设置`：单横选项会先把后面的词顶成「能力名」，这里要优先报写法错误。
+            val bad = parsed.malformed.firstOrNull()
+            if (bad != null) {
+                reportMalformedOption(bad)
+                return ExitCode.USAGE
+            }
             Stdio.errLine("x 未知能力：$capName")
-            printGlobalHelpToStderr()
+            Suggest.forCapability(capName, caps().keys)?.let {
+                Stdio.errLine("  -> 你是不是想用 ohd $it？")
+            }
+            Stdio.errLine("  看全部能力：ohd --help")
             return ExitCode.USAGE
         }
         if (parsed.flags.contains("help") || parsed.flags.contains("h")) {
@@ -231,18 +449,48 @@ private fun dispatch(argv: List<String>): Int {
         return ExitCode.OK
     }
 
+    // 单横长选项（-grep）会被解析成同名开关，后面的值被静默丢掉；直接拦住并教正确写法。
+    if (parsed.malformed.isNotEmpty() && !cap.passthrough) {
+        reportMalformedOption(parsed.malformed.first())
+        return ExitCode.USAGE
+    }
+
+    // 常见手滑：把值直接当位置参数（ohd mem com.x / ohd tree 设置 / ohd shot a.png）。
+    // 只在一眼能确定语义时才自动改写，并明确告知，避免「悄悄用了另一个参数」。
+    applyPositionalShortcuts(cap, parsed)
+
     // 拼错的参数必须报错：静默忽略会让人以为参数生效了
-    val globalOptions = setOf(
-        "json", "hdc", "llvm", "color", "no-color", "ascii", "session-root", "archive", "no-archive",
-        "device", "debug", "help", "h", "log-compress", "platform", "adb", "all", "ext-timeout", "ext-mem", "ext-max-lines",
-    )
-    val unknown = if (cap.passthrough) emptySet() else (parsed.values.keys + parsed.flags) - globalOptions - cap.accepts
+    val unknown = if (cap.passthrough) emptySet() else (parsed.values.keys + parsed.flags) - GLOBAL_OPTIONS - cap.accepts
     if (unknown.isNotEmpty()) {
         val listed = unknown.sorted().joinToString(" ") { "--$it" }
         val supported = if (cap.accepts.isEmpty()) "（该能力不接收选项）"
         else cap.accepts.sorted().joinToString(" ") { "--$it" }
         Stdio.errLine("x 未知参数：$listed")
+        Suggest.forOption(unknown.sorted().first(), cap.accepts + GLOBAL_OPTIONS)?.let {
+            Stdio.errLine("  -> 你是不是想用 --$it？")
+        }
         Stdio.errLine("  该能力支持：$supported")
+        Stdio.errLine("  用法：${cap.usage}")
+        return ExitCode.USAGE
+    }
+
+    // `--grep` 写在行尾会被解析成开关：能力照样跑，过滤条件却丢了。必须报错。
+    if (!cap.passthrough) {
+        val missing = parsed.flags.filter { it in VALUED_OPTIONS && (it in cap.accepts || it in GLOBAL_OPTIONS) }
+        if (missing.isNotEmpty()) {
+            val name = missing.first()
+            Stdio.errLine("x 选项 --$name 缺少值")
+            Stdio.errLine("  例：--$name <值>")
+            Stdio.errLine("  用法：${cap.usage}")
+            return ExitCode.USAGE
+        }
+    }
+
+    // 多余位置参数：以前被静默忽略（ohd bundle <目录> / ohd tap x y z 都「看起来成功」）。
+    if (!cap.passthrough && parsed.positionals.size > cap.maxPositionals) {
+        val extra = parsed.positionals.drop(cap.maxPositionals)
+        Stdio.errLine("x 多余的位置参数：${extra.joinToString(" ")}")
+        positionalHint(cap)?.let { Stdio.errLine("  -> $it") }
         Stdio.errLine("  用法：${cap.usage}")
         return ExitCode.USAGE
     }
@@ -300,6 +548,8 @@ internal class Parsed(
     val positionals: MutableList<String> = mutableListOf(),
     /** 重复出现的选项名：Map 语义只会留最后一个，静默丢值比报错更危险。 */
     val duplicated: MutableSet<String> = linkedSetOf(),
+    /** 写成 `-grep` 这类单横长选项：旧实现会把它当成 `--grep` 开关，静默吞掉后面的值。 */
+    val malformed: MutableList<String> = mutableListOf(),
 )
 
 internal fun parse(argv: List<String>): Parsed {
@@ -320,7 +570,15 @@ internal fun parse(argv: List<String>): Parsed {
                         if (k in p.values) p.duplicated += k
                         p.values[k] = body.substring(eq + 1)
                     }
-                    body in BOOL_FLAGS -> p.flags += body
+                    body in BOOL_FLAGS -> {
+                        val next = argv.getOrNull(i + 1)
+                        if (next != null && next.lowercase() in BOOLEAN_LITERALS) {
+                            p.values[body] = next
+                            i++
+                        } else {
+                            p.flags += body
+                        }
+                    }
                     i + 1 < argv.size && !argv[i + 1].startsWith("-") -> {
                         if (body in p.values) p.duplicated += body
                         p.values[body] = argv[i + 1]
@@ -329,7 +587,13 @@ internal fun parse(argv: List<String>): Parsed {
                     else -> p.flags += body
                 }
             }
-            a.length > 1 && a.startsWith("-") -> p.flags += a.substring(1)
+            a.length > 1 && a.startsWith("-") -> {
+                val body = a.substring(1)
+                // 单横多字符（-grep / -json）不是合法短选项：不报错会被当成同名开关，
+                // 后面的值沦为位置参数而被静默忽略。数字（-1）保留旧行为。
+                if (body.length > 1 && body.toIntOrNull() == null) p.malformed += a
+                else p.flags += body
+            }
             else -> if (p.capability == null) {
                 p.capability = a
                 p.capabilityIndex = i
@@ -338,6 +602,18 @@ internal fun parse(argv: List<String>): Parsed {
             }
         }
         i++
+    }
+    // `--json=true` / `--no-archive=1` 这类布尔选项写法：归一到 flags。
+    // 否则值会躺在 values 里、jsonMode 仍为 false，看起来「加了 --json 却没输出 JSON」。
+    for (k in p.values.keys.toList()) {
+        if (k !in BOOL_FLAGS) continue
+        when (p.values[k]?.trim()?.lowercase()) {
+            "true", "1", "yes", "on" -> {
+                p.flags += k
+                p.values.remove(k)
+            }
+            "false", "0", "no", "off" -> p.values.remove(k)
+        }
     }
     return p
 }
@@ -359,7 +635,8 @@ internal fun globalHelpText(extBlock: String = ""): String = """
         ohd $VERSION — OHOS 真机能力工具箱（Kotlin/JVM，跨 mac / Windows / Linux）
 
         用法: ohd <capability> [选项]
-        单个能力的参数与示例: ohd <capability> --help（例：ohd monkey --help）
+        单个能力的参数与示例: ohd help <capability> 或 ohd <capability> --help（例：ohd monkey --help）
+        写错选项会给出「你是不是想用 --xxx」；漏写值会直接报错，不会静默按默认值跑
 
         环境与自检
           doctor      环境自检：hdc / 设备 / uitest / faultlog / llvm / 磁盘
@@ -446,10 +723,6 @@ internal fun globalHelpText(extBlock: String = ""): String = """
 
 private fun printGlobalHelp() {
     Stdio.outLine(globalHelpText(extensionBlock()))
-}
-
-private fun printGlobalHelpToStderr() {
-    Stdio.errLine(globalHelpText(extensionBlock()))
 }
 
 /**

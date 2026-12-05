@@ -35,6 +35,9 @@ class ReproCap : Capability {
     override val example = "ohd repro --settle 3s --json"
     override val accepts: Set<String> = setOf("settle", "steps")
 
+    /** 可选的证据包目录。 */
+    override val maxPositionals = 1
+
     private val replay = ReplayCap()
 
     override fun run(ctx: RunContext): Int {

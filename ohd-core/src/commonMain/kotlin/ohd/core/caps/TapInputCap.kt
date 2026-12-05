@@ -23,6 +23,9 @@ class TapCap : Capability {
         "max-swipes", "scene", "scroll-find", "settle", "swipe-dir", "timeout", "type", "id",
     )
 
+    /** 坐标只接受 x y；第三个数字是典型手滑，必须报错而不是静默丢掉。 */
+    override val maxPositionals = 2
+
     override fun run(ctx: RunContext): Int {
         // --grep：委托 go，禁止「记着旧坐标硬点」
         if (ctx.options.str("grep") != null) {
@@ -86,6 +89,9 @@ class InputCap : Capability {
     """.trimIndent()
 
     override val example = "ohd input swipe 640 2000 640 800 500"
+
+    /** text 的文本本身可能被 shell 拆成多个 token，故不限。 */
+    override val maxPositionals = Int.MAX_VALUE
 
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()

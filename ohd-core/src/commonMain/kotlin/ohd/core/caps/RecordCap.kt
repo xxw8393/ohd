@@ -41,6 +41,9 @@ class RecordCap : Capability {
     override val example = "ohd record --bundle com.tencent.compose --duration 60s"
     override val accepts: Set<String> = setOf("duration", "bundle", "ability")
 
+    /** `record` / `record read`；文件名由 ohd 生成，不接受额外位置参数。 */
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val extra = ctx.options.positionals.filter { it != "read" }
         if (extra.isNotEmpty()) {

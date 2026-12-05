@@ -26,6 +26,8 @@ class SalvageCap : Capability {
     override val example = "ohd salvage --json"
     override val accepts: Set<String> = setOf("session", "json")
 
+    override val maxPositionals = 1
+
     private companion object {
         /** mtime 跨度的展示形状（只要时分秒）。 */
         const val TS = "HH:mm:ss"

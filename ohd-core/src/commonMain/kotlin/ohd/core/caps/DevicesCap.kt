@@ -11,6 +11,7 @@ import ohd.core.Hdc
 import ohd.core.OhdConfig
 import ohd.core.OhdError
 import ohd.core.RunContext
+import ohd.core.Suggest
 import ohd.platform.Env
 
 /**
@@ -39,6 +40,9 @@ class DevicesCap : Capability {
     override val example = "ohd devices kill --all --tcp-only"
     override val accepts: Set<String> = setOf("device", "all", "tcp-only", "process", "dry-run", "unset")
 
+    /** `use <key>` / `connect <ip:port>`。 */
+    override val maxPositionals = 2
+
     private val subcommands = listOf("list", "use", "connect", "kill", "disconnect")
 
     private data class Target(val kind: DeviceKind, val key: String, val conn: String, val emulator: Boolean)
@@ -50,12 +54,17 @@ class DevicesCap : Capability {
         val pos = ctx.options.positionals
         val sub = pos.firstOrNull() ?: "list"
         return when (sub) {
-            "list" -> list(ctx)
+            "list", "ls" -> list(ctx)
             "use" -> use(ctx, pos.getOrNull(1))
             "connect" -> connect(ctx, pos.getOrNull(1))
             "kill" -> kill(ctx, softArg = false)
             "disconnect" -> kill(ctx, softArg = true)
-            else -> throw OhdError(ExitCode.USAGE, "未知子命令：$sub", "可用：${subcommands.joinToString("/")}")
+            else -> throw OhdError(
+                ExitCode.USAGE,
+                "未知子命令：$sub",
+                Suggest.forSubcommand(sub, subcommands)?.let { "你是不是想用 $it？可用：${subcommands.joinToString("/")}" }
+                    ?: "可用：${subcommands.joinToString("/")}",
+            )
         }
     }
 

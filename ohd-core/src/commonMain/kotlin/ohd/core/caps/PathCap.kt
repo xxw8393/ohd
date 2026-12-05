@@ -28,6 +28,8 @@ class PathCap : Capability {
     override val example = "ohd path hilog.txt --package com.tencent.compose --algo stack --coords coords.txt --out replay.ohd"
     override val accepts: Set<String> = setOf("algo", "map", "coords", "package", "ability", "out", "bundle")
 
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val logArg = ctx.options.positionals.firstOrNull()

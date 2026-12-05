@@ -32,6 +32,9 @@ class TriageCap : Capability {
         "ohd triage /Users/…/automation-captures/20261104-011052 --reverify --bundle com.tencent.compose"
     override val accepts: Set<String> = setOf("bundle", "fresh", "json", "reverify", "track")
 
+    /** capture 目录。 */
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val dir = OhdPath.of(ctx.options.positionals.firstOrNull() ?: throw OhdError(
