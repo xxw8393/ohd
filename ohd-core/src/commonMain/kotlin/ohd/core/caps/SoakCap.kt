@@ -17,6 +17,7 @@ import ohd.core.actions.UiActions
 import ohd.core.parsers.CpuParser
 import ohd.core.parsers.DmabufParser
 import ohd.core.parsers.MemParser
+import ohd.core.parseDurationMs
 import ohd.platform.Env
 import ohd.platform.fs
 import ohd.platform.OhdPath
@@ -34,9 +35,9 @@ import ohd.platform.fmt
 class SoakCap : Capability {
     override val name = "soak"
     override val summary = "长稳值守：PSS/CPU/DMA 周期采样 + 可选操作驱动，输出趋势与 csv"
-    override val usage = "ohd soak [--pid N | --bundle b] [--duration 10m] [--interval 30s] [--drive <脚本>] " +
+    override val usage = "ohd soak [--pid N | --bundle b] [--duration 10m] [--interval 10s] [--drive <脚本>] " +
         "[--home-settle 30s] [--no-home-settle] [--home-text a,b] [--no-dma] [--json]"
-    override val example = "ohd soak --bundle com.tencent.compose --duration 10h --interval 60s --drive replay.ohd"
+    override val example = "ohd soak --bundle com.tencent.compose --duration 10h --interval 10s --drive replay.ohd"
     override val accepts: Set<String> = setOf(
         "bundle", "drive", "duration", "interval", "no-dma", "pid",
         "home-settle", "no-home-settle", "home-text",
@@ -57,8 +58,8 @@ class SoakCap : Capability {
         val session = Hdcs.session(ctx, "soak")
         val pid = DeviceOps.resolvePid(hdc, ctx.options.str("pid")?.toIntOrNull(), ctx.options.str("bundle"))
 
-        val intervalMs = parseMs(ctx.options.str("interval") ?: "30s")
-        val durationMs = parseMs(ctx.options.str("duration") ?: "10m")
+        val intervalMs = parseDurationMs(ctx.options.str("interval") ?: "10s")
+        val durationMs = parseDurationMs(ctx.options.str("duration") ?: "10m")
         if (intervalMs < 1000) throw OhdError(ExitCode.USAGE, "interval 不能小于 1s", "太频繁会拖慢设备并干扰被测进程")
         val withDma = !ctx.options.bool("no-dma")
 
@@ -154,7 +155,7 @@ class SoakCap : Capability {
             val bundle = ctx.options.str("bundle")
             val homeSettleMs = when {
                 ctx.options.bool("no-home-settle") -> 0L
-                else -> parseMs(ctx.options.str("home-settle") ?: "30s")
+                else -> parseDurationMs(ctx.options.str("home-settle") ?: "30s")
             }
             if (homeSettleMs > 0 && !bundle.isNullOrBlank()) {
                 val markers = (ctx.options.str("home-text")
@@ -296,17 +297,6 @@ class SoakCap : Capability {
             else -> ctx.out.info("未见持续上升")
         }
         return ExitCode.OK
-    }
-
-    private fun parseMs(s: String): Long {
-        val t = s.trim().lowercase()
-        return when {
-            t.endsWith("ms") -> t.dropLast(2).toLongOrNull() ?: 1000
-            t.endsWith("s") -> ((t.dropLast(1).toDoubleOrNull() ?: 1.0) * 1000).toLong()
-            t.endsWith("m") -> ((t.dropLast(1).toDoubleOrNull() ?: 1.0) * 60_000).toLong()
-            t.endsWith("h") -> ((t.dropLast(1).toDoubleOrNull() ?: 1.0) * 3_600_000).toLong()
-            else -> t.toLongOrNull() ?: 1000
-        }
     }
 
     private fun humanDuration(ms: Long): String = when {

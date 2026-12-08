@@ -19,9 +19,16 @@ class HelpTextTest {
             .toList()
 
         assertEquals(commands, commands.distinct(), "能力名重复：${commands.groupingBy { it }.eachCount().filter { it.value > 1 }}")
+        // 所有内置能力都必须在 `ohd --help` 里出现，避免新增能力后只能靠猜。
+        // env 是 env-dump 的别名、ext 在动态扩展段里单独说明，故不在此列。
         for (name in listOf(
-            "install", "ab", "summary", "salvage",
-            "dmabuf", "soak", "analyze", "repro", "report", "record",
+            "doctor", "setup", "config", "selftest", "env-dump",
+            "tree", "shot", "video", "mem", "cpu", "log", "watch",
+            "tap", "go", "wait", "back", "loop", "input", "replay", "record",
+            "map", "devices",
+            "diff", "crash", "sym", "install", "ab",
+            "bundle", "analyze", "triage", "path", "dmabuf", "report", "repro",
+            "soak", "monkey", "monitor", "summary", "salvage",
         )) {
             assertTrue(name in commands, "帮助缺 $name")
         }

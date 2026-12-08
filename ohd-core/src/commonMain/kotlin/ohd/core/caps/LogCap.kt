@@ -14,6 +14,7 @@ import ohd.core.logCompressOf
 import ohd.core.logFileSuffix
 import ohd.core.logSink
 import ohd.core.ExitCode
+import ohd.core.Suggest
 import ohd.core.Hdcs
 import ohd.core.Self
 import ohd.core.OhdError
@@ -43,14 +44,17 @@ class LogCap : Capability {
     override val summary = "日志：默认前台跟随（终端实时显示 + 压缩落盘，Ctrl-C 结束）；--open 回放；start/stop 留给后台长跑"
     override val usage =
         "ohd log [start|stop|snap|count|save|ls] [--open <id|latest|路径>] [--file <路径>] " +
-            "[--tag a,b] [--filter TAG] [--match RE] [--exclude RE] [--full] [--no-compress] " +
+            "[--tag a,b] [--grep RE] [--exclude RE] [--full] [--no-compress] " +
             "[--max-size 2G] [--tail N] [--clear] [--json]"
     override val example = "ohd log --tag Konan_main --exclude '(?i)vsync'"
     override val accepts: Set<String> =
         setOf(
-            "clear", "file", "filter", "match", "exclude", "full", "max-size", "tag", "tail",
+            "clear", "file", "grep", "exclude", "full", "max-size", "tag", "tail",
             "no-compress", "log-compress", "open",
         )
+
+    /** 子命令 + `save <文件>`；隐藏的 `__pump <文件>` 也算两个。 */
+    override val maxPositionals = 2
 
     private val subcommands = listOf("start", "stop", "snap", "count", "save", "ls")
 
@@ -65,10 +69,15 @@ class LogCap : Capability {
             "snap" -> snap(ctx)
             "count" -> count(ctx)
             "save" -> save(ctx)
-            "ls" -> ls(ctx)
+            "ls", "list" -> ls(ctx)
             // 隐藏子命令：由 start 拉起的后台泵进程，跨进程持有日志流
             "__pump" -> pumpDaemon(ctx)
-            else -> throw OhdError(ExitCode.USAGE, "未知子命令：$sub", "可用：${subcommands.joinToString("/")}")
+            else -> throw OhdError(
+                ExitCode.USAGE,
+                "未知子命令：$sub",
+                Suggest.forSubcommand(sub, subcommands)?.let { "你是不是想用 $it？可用：${subcommands.joinToString("/")}" }
+                    ?: "可用：${subcommands.joinToString("/")}",
+            )
         }
     }
 
@@ -149,9 +158,9 @@ class LogCap : Capability {
         val file = session.nextPath("hilog", logFileSuffix(compress))
         // 设备端按 tag 过滤；宿主端做 compat 精简 + 关键字过滤（都不指定则全量原样）
         val tags = HilogStream.parseTags(ctx.options.str("tag"))
-        val match = ctx.options.str("match")?.takeIf { it.isNotBlank() }?.let {
+        val match = ctx.options.str("grep")?.takeIf { it.isNotBlank() }?.let {
             runCatching { Regex(it) }.getOrElse {
-                throw OhdError(ExitCode.USAGE, "参数 --match 不是合法正则：$it")
+                throw OhdError(ExitCode.USAGE, "参数 --grep 不是合法正则：$it")
             }
         }
         val exclude = ctx.options.str("exclude")?.takeIf { it.isNotBlank() }?.let {
@@ -177,7 +186,7 @@ class LogCap : Capability {
             add("--log-compress")
             add(if (compress) "gzip" else "none")
             ctx.options.str("tag")?.let { add("--tag"); add(it) }
-            ctx.options.str("match")?.let { add("--match"); add(it) }
+            ctx.options.str("grep")?.let { add("--match"); add(it) }
             ctx.options.str("exclude")?.let { add("--exclude"); add(it) }
             if (ctx.options.bool("full")) add("--full")
         }
@@ -277,7 +286,7 @@ class LogCap : Capability {
             ?: throw OhdError(ExitCode.USAGE, "内部命令用法：ohd log __pump <文件>")
         val hdc = Hdcs.forDevice(ctx)
         val tags = HilogStream.parseTags(ctx.options.str("tag"))
-        val match = ctx.options.str("match")?.takeIf { it.isNotBlank() }?.let {
+        val match = ctx.options.str("grep")?.takeIf { it.isNotBlank() }?.let {
             runCatching { Regex(it) }.getOrNull()
         }
         val exclude = ctx.options.str("exclude")?.takeIf { it.isNotBlank() }?.let {
@@ -350,7 +359,7 @@ class LogCap : Capability {
         val proc = HilogStream.pump(
             hdc.shellArgv(PlatformCmds.logCommand(hdc.kind, tags)),
             sink,
-            regexOf(ctx, "match"),
+            regexOf(ctx, "grep"),
             regexOf(ctx, "exclude"),
             !ctx.options.bool("full"),
         )
@@ -392,7 +401,7 @@ class LogCap : Capability {
         Stdio.outLine("   大小  ${LogWatchdog.format(size)}   行数  $lines")
         device?.takeIf { it.isNotBlank() }?.let { Stdio.outLine("   设备  $it") }
         Stdio.outLine("   回放  ohd log --open ${file.fileName}")
-        Stdio.outLine("   筛选  ohd log --file ${file.fileName} --match RE --tail 200")
+        Stdio.outLine("   筛选  ohd log --file ${file.fileName} --grep RE --tail 200")
     }
 
     /** 回放：`--open <id|latest|路径>` 或 `--file` + 过滤参数，全部流式打到终端。 */
@@ -400,13 +409,11 @@ class LogCap : Capability {
         if (!fs.isRegularFile(path)) {
             throw OhdError(ExitCode.USAGE, "日志文件不存在：$path", "用 ohd log ls 看有哪些录制")
         }
-        val match = regexOf(ctx, "match")
+        val match = regexOf(ctx, "grep")
         val exclude = regexOf(ctx, "exclude")
-        val filter = ctx.options.str("filter")
         fun pass(line: String): Boolean {
             if (match != null && !match.containsMatchIn(line)) return false
             if (exclude != null && exclude.containsMatchIn(line)) return false
-            if (!filter.isNullOrBlank() && !line.contains(filter)) return false
             return true
         }
         val tail = ctx.options.int("tail", 0)
@@ -610,9 +617,8 @@ class LogCap : Capability {
     private fun snap(ctx: RunContext): Int {
         val path = resolveFile(ctx)
         val tail = ctx.options.int("tail", 40)
-        val filter = ctx.options.str("filter")
-        val window = tailLines(path, if (filter != null) maxOf(tail * 20, 400) else tail)
-        val picked = (if (filter != null) window.filter { it.contains(filter) } else window).takeLast(tail)
+        val window = tailLines(path, tail)
+        val picked = window.takeLast(tail)
         val total = if (fs.size(path) <= 1024L * 1024) countLines(path) else -1
         if (ctx.out.jsonMode) {
             val data = buildJsonObject {
@@ -623,18 +629,18 @@ class LogCap : Capability {
             ctx.out.finish("log.snap", true, data, 0)
         } else {
             picked.forEach { println(it) }
-            if (picked.isEmpty()) ctx.out.warn("无输出（filter=$filter）")
+            if (picked.isEmpty()) ctx.out.warn("无输出")
         }
         return ExitCode.OK
     }
 
     private fun count(ctx: RunContext): Int {
         val path = resolveFile(ctx)
-        val match = ctx.options.str("match")?.let {
+        val match = ctx.options.str("grep")?.let {
             try {
                 Regex(it)
             } catch (e: Exception) {
-                throw OhdError(ExitCode.USAGE, "非法正则 --match=$it：${e.message}")
+                throw OhdError(ExitCode.USAGE, "非法正则 --grep=$it：${e.message}")
             }
         }
         var total = 0

@@ -9,6 +9,7 @@ import ohd.core.ExitCode
 import ohd.core.Hdcs
 import ohd.core.OhdError
 import ohd.core.RunContext
+import ohd.core.Suggest
 import ohd.core.actions.LayoutCache
 import ohd.core.actions.UiActions
 import ohd.core.actions.UiNav
@@ -38,6 +39,9 @@ class MapCap : Capability {
     override val example = "ohd map path --to \"GPU Texture\" --bundle com.tencent.compose"
     override val accepts: Set<String> = setOf("bundle", "dry-run", "out", "to", "max-pages")
 
+    /** 只有子命令一个位置参数；目标页用 --to。 */
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val sub = ctx.options.positionals.firstOrNull()?.lowercase()
@@ -47,7 +51,7 @@ class MapCap : Capability {
             ?: "com.tencent.compose"
 
         return when (sub) {
-            "show" -> show(ctx, bundle, started)
+            "show", "ls", "list" -> show(ctx, bundle, started)
             "path" -> pathCmd(ctx, bundle, started)
             "export" -> export(ctx, bundle, started)
             "clear" -> {
@@ -75,7 +79,12 @@ class MapCap : Capability {
                 ExitCode.OK
             }
             "go" -> goPlan(ctx, bundle, started)
-            else -> throw OhdError(ExitCode.USAGE, "未知子命令：$sub", usage)
+            else -> throw OhdError(
+                ExitCode.USAGE,
+                "未知子命令：$sub",
+                Suggest.forSubcommand(sub, listOf("show", "path", "export", "clear", "clear-crashes", "prune", "clean", "go"))
+                    ?.let { "你是不是想用 $it？\n$usage" } ?: usage,
+            )
         }
     }
 

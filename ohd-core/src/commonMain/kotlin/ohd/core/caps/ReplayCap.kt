@@ -29,6 +29,8 @@ class ReplayCap : Capability {
     override val example = "ohd replay /tmp/run/002-monkey.ohd --step-delay 200ms --keep-going"
     override val accepts: Set<String> = setOf("dry-run", "keep-going", "record", "script", "step-delay", "wait-timeout")
 
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val scriptPath = ctx.options.positionals.firstOrNull()?.let { OhdPath.of(it) }

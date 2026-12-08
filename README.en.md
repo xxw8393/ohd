@@ -130,7 +130,7 @@ ohd monkey --bundle com.tencent.compose --duration 2h --keep-going \
 |---|---|
 | (default) | **Capture hilog for the whole run**, write `00x-hilog.txt` and register it in the manifest; `--no-hilog` disables (keeps only the last 2000 lines on crash) |
 | `--tag Konan_main` | Device-side `hilog -T` filter; `a,b` for multiple tags; all tags if omitted |
-| `--match RE` / `--exclude RE` | Host-side regex: allow-list first, then deny-list; `--exclude '(?i)vsync'` drops every line containing vsync |
+| `--grep RE` / `--exclude RE` | Host-side regex: allow-list first, then deny-list; `--exclude '(?i)vsync'` drops every line containing vsync |
 | `--full` | Keep all fields; without it the code defaults to **compat** (`date time message` only) |
 | `--max-size` | Log cap, `0` (unlimited) by default; LogWatchdog truncates and reclaims when exceeded |
 | `--keep-going` | Keep running for the full duration after a crash (without it the run ends at the first crash; mandatory for 10h runs) |
@@ -149,8 +149,8 @@ ohd log                                      # record: live in terminal + compre
 ohd log --tag Konan_main --exclude '(?i)vsync'   # keep only relevant lines while recording
 ohd log ls                                   # list past recordings (id / time / size)
 ohd log --open latest --tail 200              # replay the most recent recording
-ohd log --file 003-hilog.log.gz --match 'LEAK|timeout'   # replay with a regex filter
-ohd log count --file 003-hilog.log.gz --match 'FATAL'    # count matching lines
+ohd log --file 003-hilog.log.gz --grep 'LEAK|timeout'   # replay with a regex filter
+ohd log count --file 003-hilog.log.gz --grep 'FATAL'    # count matching lines
 ohd log start --max-size 4G                   # record in the background (returns immediately; pair with stop)
 ohd log stop
 ```
@@ -159,7 +159,7 @@ The default is "watch and save at once": no start/stop needed, and Ctrl-C prints
 line count and replay command. `start/stop` are only for long background runs where the command must
 return immediately while the stream keeps going.
 
-`--tag/--match/--exclude/--full/--max-size` behave as in `monkey` (they share `HilogStream`).
+`--tag/--grep/--exclude/--full/--max-size` behave as in `monkey` (they share `HilogStream`).
 Tag names come from hilog's `domain/tag` field, e.g. `Konan_main`; `ArkUIViewController` is message content, not a tag.
 
 **Compressed by default**: logs are written as `<session>/00N-hilog.log.gz` and can be read directly with
@@ -211,7 +211,7 @@ ohd replay <file.ohd>
 ### Investigation
 
 ```bash
-ohd path <hilog.txt> --package com.example.app --out replay.ohd   # hilog page events -> path skeleton
+ohd path <hilog.txt> --bundle com.example.app --out replay.ohd   # hilog page events -> path skeleton
 ohd crash                             # fault list
 ohd crash --latest --details          # newest entry: raw text + parsed
 ohd summary                           # one table across sessions (which round crashed, memory trend, evidence completeness)

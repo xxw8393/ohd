@@ -5,8 +5,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ohd.core.Capability
 import ohd.core.ExitCode
+import ohd.core.Hdc
 import ohd.core.Hdcs
 import ohd.core.JsonOut
+import ohd.core.OhdConfig
 import ohd.core.OhdError
 import ohd.core.RunContext
 import ohd.core.Session
@@ -24,9 +26,12 @@ import ohd.platform.fmt
 class SymCap : Capability {
     override val name = "sym"
     override val summary = "崩溃栈符号化：llvm-addr2line + buildId 校验"
-    override val usage = "ohd sym --crash <faultlog.txt> [--so-dir a:b] [--limit 40] [--allow-mismatch] [--session <会话目录>] [--json]\n       ohd sym --latest [--so-dir ...]"
+    override val usage = "ohd sym [<faultlog.txt|设备故障文件名|latest>] [--crash <file>] [--so-dir a:b] [--limit 40] [--allow-mismatch] [--session <会话目录>] [--json]\n       ohd sym --latest [--so-dir ...]"
     override val example = "ohd sym --crash faultlog.txt --so-dir /path/libs --allow-mismatch"
     override val accepts: Set<String> = setOf("crash", "latest", "limit", "so-dir", "hap", "no-auto-so", "allow-mismatch", "session")
+
+    /** 支持 `ohd sym <faultlog>` / `ohd sym latest`。 */
+    override val maxPositionals = 1
 
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
@@ -43,7 +48,7 @@ class SymCap : Capability {
             ctx.out.note("NO_READELF", "warn", "未找到 llvm-readelf，无法校验 buildId，符号结果仅作参考")
         }
 
-        val explicitDirs = ctx.options.str("so-dir")
+        val explicitDirs = (ctx.options.str("so-dir") ?: OhdConfig.sysenv()("OHD_SO_DIR"))
             ?.split(Env.pathSeparator[0], ',')
             ?.filter { it.isNotBlank() }
             ?.map { OhdPath.of(it) }
@@ -262,14 +267,39 @@ class SymCap : Capability {
             if (!fs.isRegularFile(p)) throw OhdError(ExitCode.USAGE, "崩溃日志不存在：$p")
             return Loaded(fs.readString(p), p.fileName.toString(), p)
         }
+
+        // `ohd sym <faultlog>` 是自然写法：先当本地文件；不是文件但长得像设备故障文件名，
+        // 就按名从设备取回。`latest` / 不写位置参数走默认的「取最新一条」。
+        val pos = ctx.options.positionals.firstOrNull()
+            ?.takeIf { !it.equals("latest", ignoreCase = true) }
+        if (pos != null) {
+            val p = OhdPath.of(pos)
+            if (fs.isRegularFile(p)) return Loaded(fs.readString(p), p.fileName.toString(), p)
+        }
+
         val hdc = Hdcs.forDevice(ctx)
+        if (pos != null) {
+            if (!FAULTLOG_NAME.matches(pos)) {
+                throw OhdError(
+                    ExitCode.USAGE,
+                    "崩溃日志不存在：$pos",
+                    "本地文件用 ohd sym --crash <文件>；设备故障文件用 ohd crash --list 里的名字，或 ohd sym latest",
+                )
+            }
+            return fetchByName(ctx, hdc, session, pos)
+        }
+
         val list = Hdcs.sh(session, hdc, "hidumper -s 1201 -a '-p Faultlogger -l'", 30_000)
         val name = list.stdout.lines()
             .map { it.trim() }
-            .filter { it.matches(Regex("""[a-z]+-[A-Za-z0-9._]+-\d+-\d{14}.*""")) }
+            .filter { FAULTLOG_NAME.matches(it.substringBefore(' ')) }
             .map { it.substringBefore(' ') }
             .firstOrNull()
             ?: throw OhdError(ExitCode.ASSERT_FAILED, "设备上没有故障日志", "用 --crash 指定本地日志文件")
+        return fetchByName(ctx, hdc, session, name)
+    }
+
+    private fun fetchByName(ctx: RunContext, hdc: Hdc, session: Session?, name: String): Loaded {
         val r = Hdcs.sh(session, hdc, "hidumper -s 1201 -a '-p Faultlogger -f $name'", 60_000)
         Hdcs.requireOk(r, "读取故障文件 $name")
         val saved = session?.let { s ->
@@ -279,5 +309,10 @@ class SymCap : Capability {
             p
         }
         return Loaded(r.stdout, name, saved)
+    }
+
+    private companion object {
+        /** 设备故障文件名：appfreeze-com.x-20020245-20261120140554 这类。 */
+        val FAULTLOG_NAME = Regex("""[a-z]+-[A-Za-z0-9._]+-\d+-\d{14}.*""")
     }
 }

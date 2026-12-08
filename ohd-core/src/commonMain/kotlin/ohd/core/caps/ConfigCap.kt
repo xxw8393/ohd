@@ -8,6 +8,7 @@ import ohd.core.ExitCode
 import ohd.core.OhdConfig
 import ohd.core.OhdError
 import ohd.core.RunContext
+import ohd.core.Suggest
 import ohd.platform.fs
 import ohd.platform.Env
 
@@ -23,6 +24,9 @@ class ConfigCap : Capability {
     override val usage = "ohd config <list|get|set|unset|keys|path|env|devices> [键] [值]"
     override val example = "ohd config set JAVA_HOME /Library/Java/JavaVirtualMachines/openjdk-17.jdk/Contents/Home"
 
+    /** `<子命令> [键] [值]`。 */
+    override val maxPositionals = 3
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val pos = ctx.options.positionals
@@ -30,7 +34,7 @@ class ConfigCap : Capability {
         val cfgPath = OhdConfig.path()
 
         return when (sub) {
-            "list" -> {
+            "list", "ls" -> {
                 val values = OhdConfig.load()
                 val effective = OhdConfig.effective()
                 if (ctx.out.jsonMode) {
@@ -184,11 +188,16 @@ class ConfigCap : Capability {
                 ExitCode.OK
             }
 
-            else -> throw OhdError(
-                ExitCode.USAGE,
-                "未知子命令：$sub",
-                "ohd config list | get <键> | set <键> <值> | unset <键> | keys | path | env | devices",
-            )
+            else -> {
+                val subs = listOf("list", "get", "set", "unset", "keys", "path", "env", "devices")
+                throw OhdError(
+                    ExitCode.USAGE,
+                    "未知子命令：$sub",
+                    Suggest.forSubcommand(sub, subs)?.let {
+                        "你是不是想用 $it？\nohd config list | get <键> | set <键> <值> | unset <键> | keys | path | env | devices"
+                    } ?: "ohd config list | get <键> | set <键> <值> | unset <键> | keys | path | env | devices",
+                )
+            }
         }
     }
 }

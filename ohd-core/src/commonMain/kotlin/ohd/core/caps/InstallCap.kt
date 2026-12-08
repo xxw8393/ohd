@@ -6,6 +6,7 @@ import ohd.core.DeviceKind
 import ohd.core.PlatformCmds
 import ohd.core.parsers.AndroidParser
 import ohd.core.Hdcs
+import ohd.core.OhdConfig
 import ohd.core.OhdError
 import ohd.core.RunContext
 import ohd.core.parseDurationMs
@@ -22,10 +23,15 @@ class InstallCap : Capability {
     override val summary = "安装/替换 hap：-r 覆盖安装，可保留应用数据"
     override val usage = "ohd install <hap> [--keep-data] [--json]"
     override val example = "ohd install /path/app-signed.hap --keep-data"
-    override val accepts: Set<String> = setOf("keep-data", "json")
+    override val accepts: Set<String> = setOf("keep-data", "json", "hap")
+
+    override val maxPositionals = 1
 
     override fun run(ctx: RunContext): Int {
+        // `ohd install --hap x.hap` 与 `ohd install x.hap` 等价：盲用常把路径当选项写。
         val p = ctx.options.positionals.firstOrNull()
+            ?: ctx.options.str("hap")
+            ?: soleInstallable(OhdConfig.sysenv()("OHD_HAP_DIR"))?.toString()
             ?: throw OhdError(
                 ExitCode.USAGE,
                 "需要安装包路径",
@@ -91,9 +97,12 @@ private fun dirSize(root: OhdPath): Long = runCatching {
 class AbCap : Capability {
     override val name = "ab"
     override val summary = "A/B 对比：装 A 跑一段 → 装 B 跑一段 → 对比 PSS/DMA/崩溃（同 seed 同时长）"
-    override val usage = "ohd ab --a <hapA> --b <hapB> --bundle pkg [--soak 2m] [--every 5s] [--seed N] [--json]"
-    override val example = "ohd ab --a a.hap --b b.hap --bundle com.tencent.compose --soak 2m --every 5s"
-    override val accepts: Set<String> = setOf("a", "b", "bundle", "soak", "every", "seed", "json")
+    override val usage = "ohd ab --a <hapA> --b <hapB> --bundle pkg [--soak 2m] [--interval 10s] [--seed N] [--json]"
+    override val example = "ohd ab --a a.hap --b b.hap --bundle com.tencent.compose --soak 2m --interval 10s"
+    override val accepts: Set<String> = setOf("a", "b", "bundle", "soak", "interval", "seed")
+
+    /** 也接受 `ohd ab a.hap b.hap`（CLI 层会翻成 --a/--b）。 */
+    override val maxPositionals = 2
 
     private data class Metrics(
         val label: String,
@@ -118,11 +127,11 @@ class AbCap : Capability {
             throw OhdError(
                 ExitCode.USAGE,
                 "缺少必填参数：" + missing.joinToString(" "),
-                "示例：ohd ab --a old.hap --b new.hap --bundle com.example.app --soak 5m --every 2s（参数可省略）",
+                "示例：ohd ab --a old.hap --b new.hap --bundle com.example.app --soak 5m --interval 10s（参数可省略）",
             )
         }
         val soakMs = parseDurationMs(ctx.options.str("soak") ?: "2m")
-        val everyMs = parseDurationMs(ctx.options.str("every") ?: "5s").coerceAtLeast(1_000)
+        val everyMs = parseDurationMs(ctx.options.str("interval") ?: "10s").coerceAtLeast(1_000)
         val seed = ctx.options.str("seed")?.toLongOrNull() ?: Env.nowMillis()
 
         val a = measure(ctx, "A", hapA, bundle, soakMs, everyMs, seed)
@@ -256,4 +265,18 @@ class AbCap : Capability {
         a <= 0 || b <= 0 -> "-"
         else -> fmt("%+.1f%%", (b - a) * 100.0 / a)
     }
+}
+
+/** OHD_HAP_DIR 下恰好一个安装包（.hap 文件或 .app 目录）时返回它，否则 null。 */
+private fun soleInstallable(dir: String?): OhdPath? {
+    if (dir.isNullOrBlank()) return null
+    val d = OhdPath.of(dir)
+    if (!fs.isDirectory(d)) return null
+    val candidates = fs.list(d).use { seq ->
+        seq.filter {
+            val n = it.fileName?.toString() ?: return@filter false
+            n.endsWith(".hap") || (n.endsWith(".app") && fs.isDirectory(it))
+        }.toList()
+    }
+    return candidates.singleOrNull()
 }

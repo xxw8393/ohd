@@ -57,15 +57,17 @@ object Hdcs {
 
 fun parseDurationMs(text: String): Long {
     val t = text.trim().lowercase()
-    val m = Regex("""^(\d+(?:\.\d+)?)\s*(ms|s|m|h)?$""").find(t)
-        ?: throw OhdError(ExitCode.USAGE, "无法解析时长：$text", "示例：500ms / 2s / 5m")
+    val m = Regex("""^(\d+(?:\.\d+)?)\s*(ms|s|m|min|h|hr|d|w)?$""").find(t)
+        ?: throw OhdError(ExitCode.USAGE, "无法解析时长：$text", "示例：500ms / 2s / 5m / 1h / 1d")
     val v = m.groupValues[1].toDouble()
     val unit = m.groupValues[2].ifBlank { "s" }
     val factor = when (unit) {
         "ms" -> 1.0
         "s" -> 1000.0
-        "m" -> 60_000.0
-        "h" -> 3_600_000.0
+        "m", "min" -> 60_000.0
+        "h", "hr" -> 3_600_000.0
+        "d" -> 86_400_000.0
+        "w" -> 604_800_000.0
         else -> 1000.0
     }
     return (v * factor).toLong()

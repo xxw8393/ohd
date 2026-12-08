@@ -26,9 +26,12 @@ private val OHOS_FAULT_NAME_RE = Regex("""[a-z]+-[A-Za-z0-9._]+-\d+-\d{14}.*""")
 class CrashCap : Capability {
     override val name = "crash"
     override val summary = "抓崩溃：列故障文件 / 取最新一条 / 解析 reason 与栈"
-    override val usage = "ohd crash [--list] [--name <file>] [--details] [--limit N] [--json]"
-    override val example = "ohd crash --list --details --limit 20"
-    override val accepts: Set<String> = setOf("details", "limit", "list", "name")
+    override val usage = "ohd crash [list|latest|<faultlog>] [--name <file>] [--details] [--limit N] [--json]"
+    override val example = "ohd crash list --details --limit 20"
+    override val accepts: Set<String> = setOf("details", "limit", "name", "list", "latest")
+
+    /** `list` / `latest` / 直接给故障文件名。 */
+    override val maxPositionals = 1
 
     private val base = "hidumper -s 1201 -a '-p Faultlogger"
 
@@ -37,8 +40,13 @@ class CrashCap : Capability {
         val hdc = Hdcs.forDevice(ctx)
         val session = Hdcs.session(ctx, "crash")
 
-        val listOnly = ctx.options.bool("list")
+        // 位置参数支持 `crash list` / `crash latest` / `crash <faultlog>` 三种自然写法；
+        // 以前它们会被静默忽略，只跑默认的「最新一条」。
+        val pos = ctx.options.positionals.firstOrNull()
+        val isList = pos.equals("list", ignoreCase = true) || ctx.options.bool("list")
+        val listOnly = isList
         val explicit = ctx.options.str("name")
+            ?: pos?.takeIf { !isList && !it.equals("latest", ignoreCase = true) }
         val names = fetchList(ctx, hdc, session)
         // 显式 --name 时不要求列表非空：用户可能直接指定一个不在当前列表里的历史报告
         if (names.isEmpty() && explicit == null) {
@@ -56,13 +64,15 @@ class CrashCap : Capability {
         }
 
         if (listOnly) {
+            // `--limit` 以前只作用于栈帧，`crash list --limit 2` 会静默打印全部。
+            val shown = if (ctx.options["limit"] != null) names.take(ctx.options.int("limit", names.size)) else names
             if (ctx.out.jsonMode) {
                 ctx.out.finish("crash.list", true, buildJsonObject {
                     put("count", names.size)
-                    put("files", buildJsonArray { names.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+                    put("files", buildJsonArray { shown.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
                 }, Env.nowMillis() - started)
             } else {
-                ctx.out.table(listOf("故障文件"), names.map { listOf(it) })
+                ctx.out.table(listOf("故障文件"), shown.map { listOf(it) })
             }
             return ExitCode.OK
         }

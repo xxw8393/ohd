@@ -27,6 +27,8 @@ class ReportCap : Capability {
     override val example = "ohd report --out /tmp/report.md --json"
     override val accepts: Set<String> = setOf("out")
 
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val dir = CaseFacts.locate(ctx.options.positionals.firstOrNull())

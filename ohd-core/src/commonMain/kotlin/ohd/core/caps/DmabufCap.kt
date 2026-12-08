@@ -10,6 +10,7 @@ import ohd.core.Hdcs
 import ohd.core.OhdError
 import ohd.core.RunContext
 import ohd.core.Session
+import ohd.core.Suggest
 import ohd.core.parsers.DmabufParser
 import ohd.platform.fs
 import ohd.platform.OhdPath
@@ -34,12 +35,20 @@ class DmabufCap : Capability {
     override val example = "ohd dmabuf snap --bundle com.tencent.compose --top 10 --out /tmp/dma.json"
     override val accepts: Set<String> = setOf("bundle", "min-kb", "no-system", "out", "pid", "top")
 
+    /** `snap` / `diff <a> <b>`（diff 允许一次给多个文件）。 */
+    override val maxPositionals = Int.MAX_VALUE
+
     override fun run(ctx: RunContext): Int {
         val sub = ctx.options.positionals.firstOrNull() ?: "snap"
         return when (sub) {
             "snap" -> snap(ctx)
             "diff" -> diff(ctx)
-            else -> throw OhdError(ExitCode.USAGE, "未知子命令：$sub", "可用：snap / diff")
+            else -> throw OhdError(
+                ExitCode.USAGE,
+                "未知子命令：$sub",
+                Suggest.forSubcommand(sub, listOf("snap", "diff"))?.let { "你是不是想用 $it？可用：snap / diff" }
+                    ?: "可用：snap / diff",
+            )
         }
     }
 
@@ -158,7 +167,7 @@ class DmabufCap : Capability {
         if (files.size < 2) {
             throw OhdError(ExitCode.USAGE, "需要两个快照文件（旧、新各一）", "示例：ohd dmabuf diff old.json new.json --min-kb 4（参数可省略）")
         }
-        val top = ctx.options.int("top", 15)
+        val top = ctx.options.int("top", 10)
         val minKb = ctx.options.str("min-kb")?.toLongOrNull() ?: 4L
 
         val a = DmabufParser.parse(fs.readString(OhdPath.of(files[0])))

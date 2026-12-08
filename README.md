@@ -131,7 +131,7 @@ ohd monkey --bundle com.tencent.compose --duration 2h --keep-going \
 |---|---|
 | （默认） | **全程抓 hilog**，落 `00x-hilog.txt` 并登记进 manifest；`--no-hilog` 关（只在崩溃时留 tail 2000） |
 | `--tag Konan_main` | 设备端 `hilog -T` 过滤，`a,b` 支持多 tag；不指定抓全部 |
-| `--match RE` / `--exclude RE` | 宿主端正则：先白名单后黑名单；`--exclude '(?i)vsync'` 即丢弃全部含 vsync 的行 |
+| `--grep RE` / `--exclude RE` | 宿主端正则：先白名单后黑名单；`--exclude '(?i)vsync'` 即丢弃全部含 vsync 的行 |
 | `--full` | 保留完整字段；不加时代码默认 **compat**（只留 `日期 时间 消息`） |
 | `--max-size` | 日志上限，默认 `0` 不限；超限由 LogWatchdog 截断回收 |
 | `--keep-going` | 崩溃后继续跑满时长（不加以首次崩溃结束，10h 长跑必加） |
@@ -149,8 +149,8 @@ ohd log                                      # 录制：终端实时看 + 同时
 ohd log --tag Konan_main --exclude '(?i)vsync'   # 录制时只留关心的行
 ohd log ls                                   # 看录过哪些（id / 时间 / 大小）
 ohd log --open latest --tail 200              # 回放最近一次录制
-ohd log --file 003-hilog.log.gz --match 'LEAK|timeout'   # 回放并正则过滤
-ohd log count --file 003-hilog.log.gz --match 'FATAL'    # 统计关键行
+ohd log --file 003-hilog.log.gz --grep 'LEAK|timeout'   # 回放并正则过滤
+ohd log count --file 003-hilog.log.gz --grep 'FATAL'    # 统计关键行
 ohd log start --max-size 4G                   # 后台录制（命令立刻返回，配 stop 收尾）
 ohd log stop
 ```
@@ -158,7 +158,7 @@ ohd log stop
 默认就是「边看边存」：不需要 start/stop，Ctrl-C 结束时会打印文件路径、大小、行数与回放命令。
 `start/stop` 只在需要「命令立刻返回、流继续跑」的后台长跑场景才用。
 
-`--tag/--match/--exclude/--full/--max-size` 与 `monkey` 同语义（共用 `HilogStream`）。
+`--tag/--grep/--exclude/--full/--max-size` 与 `monkey` 同语义（共用 `HilogStream`）。
 tag 名取 hilog 的 `domain/tag` 段，如 `Konan_main`；`ArkUIViewController` 只是消息内容，不是 tag。
 
 **落盘默认压缩**：日志写成 `<会话>/00N-hilog.log.gz`，直接 `gunzip -c` / `zcat` 就能读，
@@ -207,7 +207,7 @@ ohd replay <file.ohd>
 ### 问题回溯
 
 ```bash
-ohd path <hilog.txt> --package com.example.app --out replay.ohd   # hilog 页面事件 → 路径骨架
+ohd path <hilog.txt> --bundle com.example.app --out replay.ohd   # hilog 页面事件 → 路径骨架
 ohd crash                             # 故障列表
 ohd crash --latest --details          # 最新一条原文+解析
 ohd summary                           # 历次会话一张表（哪轮崩、内存怎么走、证据齐不齐）

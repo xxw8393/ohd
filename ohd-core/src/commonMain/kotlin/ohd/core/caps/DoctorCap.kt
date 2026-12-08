@@ -11,6 +11,7 @@ import ohd.core.DeviceKind
 import ohd.core.Devices
 import ohd.core.actions.WorldMap
 import ohd.core.Hdc
+import ohd.core.OhdConfig
 import ohd.core.OhdError
 import ohd.core.RunContext
 import ohd.core.Status
@@ -35,6 +36,11 @@ class DoctorCap : Capability {
         val started = Env.nowMillis()
         val checks = mutableListOf<Check>()
         val requireDevice = ctx.options.bool("require-device")
+
+        // 首次使用：config 为空 → 引导 setup
+        if (OhdConfig.load().isEmpty()) {
+            checks += Check.warn("setup", "尚未首次配置，先跑 ohd setup 固化 hdc/hap 目录/so 目录/默认设备")
+        }
 
         // 1) JVM
         val javaVersion = RuntimeInfo.version

@@ -42,7 +42,7 @@ class MemCap : Capability {
         val r = Hdcs.sh(session, hdc, PlatformCmds.memCommand(hdc.kind, pid) + extra, 30_000)
         Hdcs.requireOk(r, "内存查询")
         val report = if (hdc.kind == DeviceKind.ANDROID) AndroidParser.memReport(r.stdout) else MemParser.parse(r.stdout)
-        val top = ctx.options.int("top", 20)
+        val top = ctx.options.int("top", 10)
 
         if (session != null) {
             val p = session.nextPath("mem", "txt")
@@ -137,7 +137,7 @@ class MemCap : Capability {
             MemRow(m.groupValues[3].trim(), kb, 0, emptyList())
         }
 
-        val top = ctx.options.int("top", 20)
+        val top = ctx.options.int("top", 10)
         if (ctx.out.jsonMode) {
             val data = buildJsonObject {
                 put("pid", pid)

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.put
 import ohd.core.Capability
 import ohd.core.Check
 import ohd.core.ExitCode
+import ohd.core.OhdConfig
 import ohd.core.Hdc
 import ohd.core.HostCommands
 import ohd.core.ext.Extensions
@@ -46,6 +47,11 @@ class SelftestCap(
         val started = Env.nowMillis()
         if (ctx.options.bool("platform-audit")) return finish(ctx, platformAudit(ctx), started)
         val checks = mutableListOf<Check>()
+
+        // 首次使用：config 为空 → 引导 setup
+        if (OhdConfig.load().isEmpty()) {
+            checks += Check.warn("setup", "尚未首次配置，先跑 ohd setup 固化 hdc/hap 目录/so 目录/默认设备")
+        }
 
         // 1) 平台
         checks += Check.ok("platform", "${Platform.displayName}/${Platform.arch} home=${Platform.home}")

@@ -32,6 +32,9 @@ class TriageCap : Capability {
         "ohd triage /Users/…/automation-captures/20261104-011052 --reverify --bundle com.tencent.compose"
     override val accepts: Set<String> = setOf("bundle", "fresh", "json", "reverify", "track")
 
+    /** capture 目录。 */
+    override val maxPositionals = 1
+
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
         val dir = OhdPath.of(ctx.options.positionals.firstOrNull() ?: throw OhdError(
@@ -53,6 +56,19 @@ class TriageCap : Capability {
             durationMin = snap.durationMin,
             crit = snap.crit,
             endRegistryAligned = snap.endRegistryAligned,
+            memOwnedLines = snap.memOwnedLines,
+            gpuResSamples = snap.gpuResSamples,
+            leakSliceLines = snap.leakSliceLines,
+            memProbeLines = snap.memProbeLines,
+            skiaSamples = snap.skiaSamples,
+            skiaCacheDeltaMb = snap.skiaCacheDeltaMb,
+            skiaTextureDeltaMb = snap.skiaTextureDeltaMb,
+            skiaRenderbufferDeltaMb = snap.skiaRenderbufferDeltaMb,
+            ownedSamples = snap.ownedSamples,
+            ownedNativeDeltaMb = snap.ownedNativeDeltaMb,
+            ownedUnaccountedMb = snap.ownedUnaccountedMb,
+            ownedTopGrowthBucket = snap.ownedTopGrowthBucket,
+            ownedTopGrowthDeltaMb = snap.ownedTopGrowthDeltaMb,
         )
 
         val trackFilter = ctx.options.str("track") ?: "auto"

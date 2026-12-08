@@ -14,6 +14,7 @@ import ohd.core.RunContext
 import ohd.core.Session
 import ohd.core.actions.UiActions
 import ohd.core.analysis.CaseFacts
+import ohd.core.parseDurationMs
 import ohd.platform.Env
 import ohd.platform.fs
 import ohd.platform.OhdPath
@@ -34,6 +35,9 @@ class ReproCap : Capability {
     override val usage = "ohd repro [<case-dir>] [--steps <file>] [--settle <2s>] [--json]"
     override val example = "ohd repro --settle 3s --json"
     override val accepts: Set<String> = setOf("settle", "steps")
+
+    /** 可选的证据包目录。 */
+    override val maxPositionals = 1
 
     private val replay = ReplayCap()
 
@@ -82,7 +86,7 @@ class ReproCap : Capability {
 
         // 给 faultlogger 落盘留时间：崩溃日志不是同步写出的
         val settle = ctx.options.str("settle") ?: "2s"
-        Env.sleepMillis(parseMs(settle))
+        Env.sleepMillis(parseDurationMs(settle))
 
         val after = Faults.list(session, hdc)
         val fresh = after.filter { it !in before.toSet() }
@@ -175,13 +179,4 @@ class ReproCap : Capability {
     /** 兼容测试入口：解析交给共用的 Faults */
     internal fun parseFaultName(name: String): Triple<String, String, String>? =
         Faults.parse(name)?.let { Triple(it.kind, it.module, it.raw) }
-
-    private fun parseMs(s: String): Long {
-        val t = s.trim().lowercase()
-        return when {
-            t.endsWith("ms") -> t.dropLast(2).toLongOrNull() ?: 2000
-            t.endsWith("s") -> (t.dropLast(1).toDoubleOrNull() ?: 2.0).let { (it * 1000).toLong() }
-            else -> t.toLongOrNull() ?: 2000
-        }
-    }
 }

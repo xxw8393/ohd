@@ -28,6 +28,7 @@ import ohd.core.isoTime
 import ohd.core.parsers.AndroidParser
 import ohd.core.parsers.DmabufParser
 import ohd.core.parsers.MemParser
+import ohd.core.parseDurationMs
 import ohd.platform.Env
 import ohd.platform.fs
 import kotlin.random.Random
@@ -50,17 +51,17 @@ import ohd.platform.onExitCleanup
 class MonkeyCap : Capability {
     override val name = "monkey"
     override val summary = "随机事件注入：崩溃时自动生成可回放脚本 + 现场"
-    override val usage = "ohd monkey [--bundle b] [--duration 10m] [--interval 400ms] [--seed N] " +
+    override val usage = "ohd monkey [--bundle b] [--duration 10m] [--step-interval 800ms] [--seed N] " +
         "[--max-steps N|0] [--layout-ttl 5] [--batch 1] [--stagnate 60] [--check-every 8] [--no-stay-in-app] [--sample-every 20] " +
         "[--no-keep-a11y] [--a11y-ping-every 10] [--no-worldmap] [--avoid-text a,b] " +
-        "[--home-settle 30s] [--no-home-settle] [--home-text a,b] [--no-hilog] [--tag <tag>] [--match RE] [--exclude RE] [--full] [--max-size 0] [--out <file.ohd>] [--json]"
-    override val example = "ohd monkey --bundle com.tencent.compose --duration 10h --interval 0 --batch 10 --sample-every 20 --layout-ttl 20 --keep-going --avoid-text OHOS运行时开关 --tag Konan_main --exclude '(?i)vsync'"
+        "[--home-settle 30s] [--no-home-settle] [--home-text a,b] [--no-hilog] [--tag <tag>] [--grep RE] [--exclude RE] [--full] [--max-size 0] [--out <file.ohd>] [--json]"
+    override val example = "ohd monkey --bundle com.tencent.compose --duration 10h --step-interval 0 --batch 10 --sample-every 20 --layout-ttl 20 --keep-going --avoid-text OHOS运行时开关 --tag Konan_main --exclude '(?i)vsync'"
     override val accepts = setOf(
-        "batch", "bundle", "check-every", "duration", "interval", "layout-ttl", "max-steps", "keep-going", "no-stay-in-app",
+        "batch", "bundle", "check-every", "duration", "step-interval", "layout-ttl", "max-steps", "keep-going", "no-stay-in-app",
         "keep-a11y", "no-keep-a11y", "a11y-ping-every", "no-worldmap", "avoid-text",
 
         "home-settle", "no-home-settle", "home-text",
-        "hilog", "no-hilog", "tag", "match", "exclude", "full", "max-size", "out", "sample-every", "seed", "stagnate", "no-compress", "log-compress",
+        "hilog", "no-hilog", "tag", "grep", "exclude", "full", "max-size", "out", "sample-every", "seed", "stagnate", "no-compress", "log-compress",
     )
 
     private data class Sample(
@@ -120,8 +121,8 @@ class MonkeyCap : Capability {
         val bundle = ctx.options.str("bundle")
         val pid = DeviceOps.resolvePid(hdc, ctx.options.str("pid")?.toIntOrNull(), bundle)
 
-        val intervalMs = parseMs(ctx.options.str("interval") ?: "800ms")
-        val durationMs = parseMs(ctx.options.str("duration") ?: "10m")
+        val intervalMs = parseDurationMs(ctx.options.str("step-interval") ?: "800ms")
+        val durationMs = parseDurationMs(ctx.options.str("duration") ?: "10m")
         // 0（默认）= 不限。曾经的默认 100_000 在 5800 步/分下会把 --duration 10h 静默截成 17 分钟。
         val maxStepsOpt = ctx.options.int("max-steps", MonkeyPolicy.DEFAULT_MAX_STEPS)
         val maxSteps = MonkeyPolicy.resolveMaxSteps(maxStepsOpt)
@@ -244,9 +245,9 @@ class MonkeyCap : Capability {
             if (f != null) {
                 // 设备端按 tag 过滤；宿主端做 compat 精简 + 关键字过滤（都不指定则全量原样）
                 val tags = HilogStream.parseTags(ctx.options.str("tag"))
-                val match = ctx.options.str("match")?.takeIf { it.isNotBlank() }?.let {
+                val match = ctx.options.str("grep")?.takeIf { it.isNotBlank() }?.let {
                     runCatching { Regex(it) }.getOrElse {
-                        throw OhdError(ExitCode.USAGE, "参数 --match 不是合法正则：$it")
+                        throw OhdError(ExitCode.USAGE, "参数 --grep 不是合法正则：$it")
                     }
                 }
                 val exclude = ctx.options.str("exclude")?.takeIf { it.isNotBlank() }?.let {
@@ -266,7 +267,7 @@ class MonkeyCap : Capability {
                     val tagText = ctx.options.str("tag")?.trim().orEmpty()
                     val scopeText = if (tagText.isEmpty()) "全部 tag" else "tag: $tagText"
                     val shape = if (compat) "compat" else "完整字段"
-                    val kw = ctx.options.str("match")?.takeIf { it.isNotBlank() }?.let { "，关键字: $it" }.orEmpty() +
+                    val kw = ctx.options.str("grep")?.takeIf { it.isNotBlank() }?.let { "，关键字: $it" }.orEmpty() +
                         (ctx.options.str("exclude")?.takeIf { it.isNotBlank() }?.let { "，排除: $it" } ?: "")
                     ctx.out.note("HILOG_ON", "info", "全程日志 → $f（$scopeText，$shape$kw，上限 ${LogWatchdog.format(maxBytes)}）")
                 }
@@ -666,7 +667,7 @@ class MonkeyCap : Capability {
         // --no-home-settle / --home-settle 0 关闭；禁止 force-stop。
         val homeSettleMs = when {
             ctx.options.bool("no-home-settle") -> 0L
-            else -> parseMs(ctx.options.str("home-settle") ?: "30s")
+            else -> parseDurationMs(ctx.options.str("home-settle") ?: "30s")
         }
         if (homeSettleMs > 0 && !bundle.isNullOrBlank()) {
             val markers = (ctx.options.str("home-text")
@@ -920,17 +921,6 @@ class MonkeyCap : Capability {
             // 4%：返回键，带冷却避免一路退回桌面
             r < 99 && backCooldown <= 0 -> "key Back"
             else -> ""
-        }
-    }
-
-    private fun parseMs(s: String): Long {
-        val t = s.trim().lowercase()
-        return when {
-            t.endsWith("ms") -> t.dropLast(2).toLongOrNull() ?: 1000
-            t.endsWith("s") -> ((t.dropLast(1).toDoubleOrNull() ?: 1.0) * 1000).toLong()
-            t.endsWith("m") -> ((t.dropLast(1).toDoubleOrNull() ?: 1.0) * 60_000).toLong()
-            t.endsWith("h") -> ((t.dropLast(1).toDoubleOrNull() ?: 1.0) * 3_600_000).toLong()
-            else -> t.toLongOrNull() ?: 1000
         }
     }
 

@@ -37,6 +37,8 @@ object OhdConfig {
         "OHD_PYTHON" to "python 解释器路径（扩展 .py 用）",
         "OHD_DEVICE" to "默认设备 key（等价 --device）",
         "OHD_DEVICES" to "默认设备集合，逗号分隔；多台时这些命令会并行跑这几台（--all 的子集）",
+        "OHD_HAP_DIR" to "签名 hap 目录；install 无显式路径时从这里找唯一 .hap/.app",
+        "OHD_SO_DIR" to "debug .so 目录，多个用 ${Env.pathSeparator} 分隔；sym 无 --so-dir 时从这里找",
         "OHD_EXT" to "扩展目录，多个用 ${Env.pathSeparator} 分隔",
         "OHD_SESSION_ROOT" to "产物根目录（等价 --session-root）",
         "OHD_LOG_COMPRESS" to "日志格式：gzip（默认）/ none",

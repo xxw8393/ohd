@@ -2,6 +2,7 @@ package ohd.core
 
 import ohd.platform.Env
 import ohd.platform.Mutex
+import ohd.platform.Stdio
 import ohd.platform.fs
 
 import ohd.platform.OhdPath
@@ -232,7 +233,69 @@ object DeviceOps {
                 )
             }
         }
+        checkLayoutBounds(roots)?.let { msg ->
+            Stdio.errLine("[WARN] layout_bounds: $msg")
+        }
         return LayoutCapture(roots, local)
+    }
+
+    /**
+     * 顺便校验节点树与屏幕/容器尺寸一致性（零额外 dumpLayout 开销）：
+     * 1) 子节点超出 root 右/下边界；
+     * 2) 存在占满 root 的 XComponent，但 Compose 根 CustomFrameNode 尺寸明显小于 XComponent。
+     */
+    private fun checkLayoutBounds(roots: List<LayoutNode>): String? {
+        val root = roots.firstOrNull() ?: return null
+        val rb = root.bounds ?: return null
+        val rw = rb.right - rb.left
+        val rh = rb.bottom - rb.top
+        if (rw <= 0 || rh <= 0) return null
+
+        val allNodes = buildList {
+            fun walk(n: LayoutNode) {
+                add(n)
+                n.children.forEach(::walk)
+            }
+            roots.forEach(::walk)
+        }
+
+        val outOfBounds = allNodes.firstOrNull { n ->
+            val b = n.bounds ?: return@firstOrNull false
+            b.right > b.left && b.bottom > b.top && (b.right > rb.right + 4 || b.bottom > rb.bottom + 4)
+        }
+        if (outOfBounds != null) {
+            val b = outOfBounds.bounds!!
+            return "节点越界 ${outOfBounds.type}(${outOfBounds.label()}) " +
+                "[${b.left},${b.top}][${b.right},${b.bottom}] > root [${rb.left},${rb.top}][${rb.right},${rb.bottom}]"
+        }
+
+        val fullXc = allNodes.firstOrNull { n ->
+            val b = n.bounds ?: return@firstOrNull false
+            n.type == "XComponent" && (b.right - b.left) >= rw * 0.9 && (b.bottom - b.top) >= rh * 0.9
+        }
+        if (fullXc != null) {
+            val xb = fullXc.bounds!!
+            val xw = xb.right - xb.left
+            val xh = xb.bottom - xb.top
+            val hasFullFrame = allNodes.any { n ->
+                val b = n.bounds ?: return@any false
+                n.type == "CustomFrameNode" && (b.right - b.left) >= xw * 0.9 && (b.bottom - b.top) >= xh * 0.9
+            }
+            if (!hasFullFrame) {
+                val shrunk = allNodes.firstOrNull { n ->
+                    val b = n.bounds ?: return@firstOrNull false
+                    n.type == "CustomFrameNode" &&
+                        (b.right - b.left) > 0 &&
+                        (b.bottom - b.top) > 0 &&
+                        ((b.right - b.left) < xw * 0.7 || (b.bottom - b.top) < xh * 0.7)
+                }
+                if (shrunk != null) {
+                    val b = shrunk.bounds!!
+                    return "Compose 根尺寸与 XComponent 失配 CustomFrameNode [${b.left},${b.top}][${b.right},${b.bottom}] vs XComponent ${xw}x${xh}"
+                }
+            }
+        }
+        return null
     }
 
     /**
@@ -307,6 +370,9 @@ object DeviceOps {
         if (!recv.ok) throw OhdError(ExitCode.TIMEOUT, "pull layout 失败：${recv.text().take(300)}")
         val roots = AndroidLayoutParser.parseFile(local)
         session?.register(local, "layout")
+        checkLayoutBounds(roots)?.let { msg ->
+            Stdio.errLine("[WARN] layout_bounds: $msg")
+        }
         return LayoutCapture(roots, local)
     }
 

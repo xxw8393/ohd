@@ -77,7 +77,7 @@ class CpuCap : Capability {
         } else {
             CpuParser.parse(r.stdout)
         }
-        val top = ctx.options.int("top", 8)
+        val top = ctx.options.int("top", 10)
 
         if (ctx.out.jsonMode) {
             val data = buildJsonObject {

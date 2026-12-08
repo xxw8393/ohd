@@ -43,6 +43,19 @@ object TriagePlaybook {
         durationMin: Double?,
         crit: Int,
         endRegistryAligned: Boolean?,
+        memOwnedLines: Int = 0,
+        gpuResSamples: Int = 0,
+        leakSliceLines: Int = 0,
+        memProbeLines: Int = 0,
+        skiaSamples: Int = 0,
+        skiaCacheDeltaMb: Double = 0.0,
+        skiaTextureDeltaMb: Double = 0.0,
+        skiaRenderbufferDeltaMb: Double = 0.0,
+        ownedSamples: Int = 0,
+        ownedNativeDeltaMb: Double = 0.0,
+        ownedUnaccountedMb: Double? = null,
+        ownedTopGrowthBucket: String? = null,
+        ownedTopGrowthDeltaMb: Double = 0.0,
     ): Plan {
         val findings = mutableListOf<Finding>()
         val notes = mutableListOf<String>()
@@ -144,6 +157,129 @@ object TriagePlaybook {
                 ),
                 reverifyHint = "R3：hide 期间须见 purge/drain，无 AppFreeze",
             )
+        }
+
+        // 归因可用性优先于任何赛道结论：探针缺席时下面每条 finding 都只是「看不见」而非「没有」。
+        if (memOwnedLines == 0 && gpuResSamples == 0) {
+            val why = if (memProbeLines > 0) {
+                "MEMPROBE 标签有 $memProbeLines 行但归因子块 0 行 —— 模块在跑、代码块被 DCE 裁掉"
+            } else {
+                "连 MEMPROBE 标签都没有"
+            }
+            findings += Finding(
+                track = Track.NATIVE_HEAP,
+                severity = "warn",
+                tag = "attribution_missing",
+                detail = "本轮无归因数据（MEM_OWNED=0 且 gpuRes=0）：$why；" +
+                    "artifacts 未带 -Pandroidx.ohosMemoryOwnedDiag / " +
+                    "-Pandroidx.ohosMemAttributionProbe（编译期 DCE）",
+                investigate = listOf(
+                    "COMPOSE_MEM_PROBE=1 COMPOSE_MEM_OWNED_DIAG=1 ./cmp.sh",
+                    "确认 hilog 出现 MEM_OWNED / MEMPROBE gpuRes 再重跑采集",
+                    "grep -c MEM_OWNED hilog_filtered.log  # 期望 >0",
+                ),
+                reverifyHint = "归因可用后再判泄漏：MEM_OWNED>0 且 gpuRes>0",
+            )
+        } else {
+            if (gpuResSamples == 0) {
+                notes += "gpuRes=0：Skia 分账缺席，Graph/GL 只能看总量，无法落到资源类"
+            }
+            if (memOwnedLines == 0) {
+                notes += "MEM_OWNED=0：账本缺席，native 增长无法落到 tag"
+            }
+            if (leakSliceLines > 0) {
+                findings += Finding(
+                    track = Track.NATIVE_HEAP,
+                    severity = "crit",
+                    tag = "leak_slice",
+                    detail = "MEM_OWNED_LEAK_SLICE×$leakSliceLines：账本自证销毁后仍有残差（analyze_mem_owned.py 判 FAIL）",
+                    investigate = listOf(
+                        "python3 ~/.agents/skills/cmp-core-ohos-native-heap/references/analyze_mem_owned.py <capture_dir>",
+                        "hilog | grep MEM_OWNED_LEAK_SLICE",
+                    ),
+                    reverifyHint = "LEAK_SLICE=0",
+                )
+            }
+        }
+
+        // 账本分账：这是唯一能回答「泄漏在哪个桶」的数据。
+        //
+        // 与 Skia 分账的分工：Skia 分账看 GPU 资源类别（cache/texture/renderbuffer），本段看
+        // native 归属账本（txt.* / img.* / konan.*）。两者都在 native 侧，但归属不同，不能互替。
+        if (ownedSamples >= 3) {
+            val top = ownedTopGrowthBucket
+            if (top != null && ownedTopGrowthDeltaMb > 4.0) {
+                findings += Finding(
+                    track = Track.NATIVE_HEAP,
+                    severity = "warn",
+                    tag = "owned_bucket_growth",
+                    detail = "MEM_OWNED 分账（$ownedSamples 样本）：桶 $top 涨了 " +
+                        "${fmt("%.1f", ownedTopGrowthDeltaMb)}MB，账本合计" +
+                        "${if (ownedNativeDeltaMb >= 0) "+" else ""}${fmt("%.1f", ownedNativeDeltaMb)}MB",
+                    investigate = listOf(
+                        "grep MEM_OWNED hilog_filtered.log | grep 'top='",
+                        "open owned_samples.csv，按 top 列追踪 $top 的字节变化",
+                    ),
+                    reverifyHint = "$top 增量 < 4MB",
+                )
+            }
+            if (top != null) {
+                notes += "账本分账（$ownedSamples 样本）：主涨桶 $top " +
+                    "+${fmt("%.1f", ownedTopGrowthDeltaMb)}MB"
+            }
+            // 未登记量：malloc 已发出的字节里，账本解释不了的那部分。
+            // 这是判断「账本漏了整个分配路径」还是「只是分配器留了空闲页」的唯一依据。
+            val un = ownedUnaccountedMb
+            if (un != null) {
+                notes += "未登记量（malloc - 账本）=${fmt("%.1f", un)}MB"
+                if (un > 32.0) {
+                    findings += Finding(
+                        track = Track.NATIVE_HEAP,
+                        severity = "warn",
+                        tag = "owned_unaccounted",
+                        detail = "malloc 已分配 ${fmt("%.1f", un)}MB 未被账本登记，说明整类分配路径没接到 " +
+                            "MEM_OWNED，泄漏会逃过桶级归因",
+                        investigate = listOf(
+                            "grep 'MEM_OWNED' hilog_filtered.log | tail -5  # 看 native_live 与 malloc_alloc 差值",
+                            "hiprofiler nativehook 抓分配栈，反查未登记路径",
+                        ),
+                        reverifyHint = "未登记量 < 32MB",
+                    )
+                }
+            } else {
+                notes += "未登记量：本轮未拿到 malloc_alloc_MB（旧产物或分配器不支持）"
+            }
+        }
+
+        // Graph 阶梯落到资源类：总量说「涨了」，分账才说「是谁涨的」。
+        if (skiaSamples >= 3) {
+            val parts = listOf(
+                "cache" to skiaCacheDeltaMb,
+                "texture" to skiaTextureDeltaMb,
+                "renderbuffer" to skiaRenderbufferDeltaMb,
+            ).filter { it.second > 1.0 }.sortedByDescending { it.second }
+            if (parts.isNotEmpty()) {
+                val top = parts.first()
+                notes += "Skia 分账（$skiaSamples 样本）：" +
+                    parts.joinToString(" / ") { "${it.first}+${fmt("%.1f", it.second)}MB" } +
+                    "；主项 ${top.first}"
+                if (top.second > 8.0) {
+                    findings += Finding(
+                        track = Track.NATIVE_HEAP,
+                        severity = "warn",
+                        tag = "skia_breakdown_growth",
+                        detail = "Skia ${top.first} 分账 +${fmt("%.1f", top.second)}MB" +
+                            "（首值→末值，$skiaSamples 样本）：Graph 增长已落到具体资源类",
+                        investigate = listOf(
+                            "skia_samples.csv 看 ${top.first}_b 列斜率与 purgeable_b",
+                            "对照 OhosSkiaMemoryTrim 的 purge 时机是否覆盖该类",
+                        ),
+                        reverifyHint = "同类分账斜率回落到 <1MB/轮",
+                    )
+                }
+            }
+        } else if (gpuResSamples > 0) {
+            notes += "skia_samples=$skiaSamples（<3 样本，分账斜率不足以下结论）"
         }
 
         if (findings.isEmpty()) {

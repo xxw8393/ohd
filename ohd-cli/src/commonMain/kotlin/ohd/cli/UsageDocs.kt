@@ -17,7 +17,7 @@ internal object UsageDocs {
     /** 选项排序权重：命中越靠前，越可能是读者第一步要用的开关。 */
     private val PREFERRED = listOf(
         "bundle", "pid", "device", "duration", "interval", "top", "out", "json",
-        "tag", "exclude", "match", "session", "since", "limit", "keep-going", "seed",
+        "tag", "exclude", "grep", "session", "since", "limit", "keep-going", "seed",
     )
 
     private val optionDocs: Map<String, String> = mapOf(
@@ -26,18 +26,16 @@ internal object UsageDocs {
         "pid" to "直接给进程号（<N>），跳过按包名查找",
         "device" to "多台设备在线时指定序列号（<serial>）",
         "ability" to "应用入口 Ability 名，缺省用包内默认入口",
-        "package" to "应用包名（path 用它把日志里的页面事件归到应用）",
         "a" to "A 版 hap 路径（ab；改前那一版）",
         "b" to "B 版 hap 路径（ab；改后那一版，必须与 A 同包名）",
         // 时长与节奏
         "duration" to "运行时长（<10m|2h|10h>）；到了自动收尾，不会卡住",
         "fps" to "产物帧率（<4>）：OHOS 为抓帧频率（并发逼近，15s 实测 13.9），Android/iOS 仅转 gif/webp 时用于抽帧",
-        "interval" to "采样/事件间隔（<400ms|1s|10s>）；0 表示不等待，压满",
+        "interval" to "采样间隔（<10s>）：soak/monitor/ab 周期采样",
+        "step-interval" to "monkey 每次事件注入的间隔（<800ms>）；0 表示不等待压满",
         "count" to "固定采样次数（<N>），与 --duration 二选一",
-        "every" to "A/B 交替窗口里的采样间隔（<5s>）",
         "check-every" to "每 N 轮检查一次崩溃/新故障（<8>）",
         "sample-every" to "每注入 N 个事件采一次内存（<20>）",
-        "sample-period" to "采样周期（<60s>）：kingkong 用时间而非事件数计频",
         "stagnate" to "连续多少秒没有新界面就判定卡住（<60>）",
         "layout-ttl" to "节点树缓存有效期（<5> 轮），过期重新 dump",
         "batch" to "每轮连续注入几个事件再刷新节点树（<1>）",
@@ -47,13 +45,13 @@ internal object UsageDocs {
         "stable-eps" to "判定稳定的波动阈值（KB，<1024>）",
         "metrics" to "观察哪些指标（<pss,graph,gl,cpu>，逗号分隔）",
         // 观测范围
-        "top" to "只报前 N 项（<15>），按数值降序",
+        "top" to "只报前 N 项（<10>），按数值降序",
         "limit" to "结果条数上限（<N>）",
         "since" to "时间窗（<30m|2h|0|2026-10-22T10:00>）；0 表示不限",
         "tail" to "只看日志尾部 N 行（<N>）",
         "depth" to "节点树遍历深度（<N>）",
         "all" to "全部对象：不做默认过滤（日志类）或处理所有设备（disconnect）",
-        "grep" to "按文本模糊匹配节点（<text>，含中文）",
+        "grep" to "按正则/文本过滤（RE）：tree/go 匹配节点，log/monitor/monkey 过滤行",
         "type" to "按节点类型匹配（<Button|Text|...>）",
         "id" to "按节点 id 精确匹配（<ID>）",
         "clickable" to "只保留可点击节点（直接给出可点坐标）",
@@ -71,9 +69,7 @@ internal object UsageDocs {
         "max-changed" to "变化块占比上限，超了判不通过",
         // 日志
         "tag" to "只抓这些标签（<a,b>，逗号分隔；monkey/log/monitor 通用）",
-        "match" to "只保留匹配该正则的行（RE）",
         "exclude" to "丢掉匹配该正则的行（RE），长跑必备（如 (?i)vsync）",
-        "filter" to "按标签二次过滤（<TAG>）",
         "full" to "不截断长行/不省略字段（排障时用）",
         "max-size" to "落盘上限（<2G|4G|0>），超了滚动；0 表示不限",
         "hilog" to "抓 hilog（默认开）",
@@ -86,7 +82,7 @@ internal object UsageDocs {
         "script" to "脚本文件路径（<文件>）；也可用位置参数直接给",
         "step-delay" to "每步之间的等待（<300ms>）",
         "wait-timeout" to "单步等待超时（<5s>）",
-        "dry-run" to "只解析脚本、打印将要执行的动作，不真点",
+        "dry-run" to "只预览将要执行的动作，不真正执行",
         "process" to "兼容旧写法：kill 默认就关进程，此项可省；给 disconnect 加上则等价于 kill",
         "no-compress" to "hilog 产物不压缩（默认 gzip；等价 --log-compress none）",
         "open" to "回放已录制的日志：<id> / latest / 文件路径",
@@ -107,7 +103,8 @@ internal object UsageDocs {
         // 崩溃与符号化
         "crash" to "故障原文文件（<faultlog.txt>），也可 --latest 直接取最新",
         "latest" to "不给 --crash：取设备上最新一条故障（sym 的显式写法）",
-        "so-dir" to "so 所在目录（<a:b> 多个用冒号分隔），符号化必需",
+        "hap-dir" to "hap 目录；setup 传 .hap 文件会自动拷贝到 ~/.ohd/hap 再固化",
+        "so-dir" to "so 目录（<a:b> 多目录冒号分隔）：符号化必需；setup 传 .so 文件自动拷贝到 ~/.ohd/so",
         "hap" to "从 hap 里取 so（<app.hap>），省得手撕包",
         "no-auto-so" to "不使用自动查到的 so，只用 --so-dir 指定的",
         "allow-mismatch" to "buildId 不匹配时仍输出符号（结果可能错位，仅救急）",
@@ -164,7 +161,7 @@ internal object UsageDocs {
         ),
         "ab" to listOf(
             "ohd ab --a old.hap --b new.hap --bundle com.example.app" to "最小可用：A 跑 2m → B 跑 2m，同 seed 同节奏比 PSS/DMA/崩溃",
-            "ohd ab --a old.hap --b new.hap --bundle com.example.app --soak 5m --every 2s --seed 42" to "拉长阶段、加密采样、固定点击序列，结论更稳",
+            "ohd ab --a old.hap --b new.hap --bundle com.example.app --soak 5m --interval 10s --seed 42" to "拉长阶段、加密采样、固定点击序列，结论更稳",
             "ohd ab --a v1.hap --b v2.hap --bundle com.example.app --json" to "给流水线：结构化差异",
         ),
         "tree" to listOf(
@@ -247,7 +244,7 @@ internal object UsageDocs {
             "ohd log --tag Konan_main --exclude '(?i)vsync'" to "录制时只留关心的行",
             "ohd log ls" to "看录过哪些（id / 时间 / 大小）",
             "ohd log --open latest" to "回放最近一次录制到终端",
-            "ohd log --open <id> --match RE --tail 200" to "回放并过滤，只看尾部",
+            "ohd log --open <id> --grep RE --tail 200" to "回放并过滤，只看尾部",
             "ohd log start --max-size 4G" to "后台录制（命令立刻返回，配 stop 收尾）",
         ),
         "mem" to listOf(
@@ -283,7 +280,7 @@ internal object UsageDocs {
             "ohd monkey --bundle com.tencent.compose --duration 30m --keep-going --tag ComposeA11y" to "OHOS 默认 keep-a11y：uitest 保活无障碍，压 a11y+layout 热路径",
             "ohd monkey --bundle com.tencent.compose --duration 10m --no-keep-a11y" to "显式关掉无障碍保活（对照/排噪）",
             "ohd monkey --bundle com.example.app --seed 42 --max-steps 2000" to "固定种子 + 限步数，崩溃可稳定复现",
-            "ohd monkey --bundle com.example.app --interval 0 --batch 10 --sample-every 20" to "压满事件、每 20 步采一次内存",
+            "ohd monkey --bundle com.example.app --step-interval 0 --batch 10 --sample-every 20" to "压满事件、每 20 步采一次内存",
             "ohd monkey --bundle com.example.app --duration 10m --home-settle 30s" to "结束后 Back 回首页并静置 30s（默认即如此）",
         ),
         "monitor" to listOf(

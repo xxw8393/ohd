@@ -23,10 +23,12 @@ class PathCap : Capability {
     override val summary = "hilog 页面事件 → .ohd 操作路径骨架（需 --coords 补坐标）"
     override val usage =
         "ohd path <hilog.txt> [--algo stack|first] [--map <pagemap>] [--coords <coords>] " +
-            "[--package <pkg>] [--ability <ability>] [--out <file.ohd>] [--json]\n" +
+            "[--bundle <pkg>] [--ability <ability>] [--out <file.ohd>] [--json]\n" +
             "  默认 algo=stack；缺坐标的 enter 输出 # TODO 行。原型脚本仍在 tools/path_from_log.py。"
-    override val example = "ohd path hilog.txt --package com.tencent.compose --algo stack --coords coords.txt --out replay.ohd"
-    override val accepts: Set<String> = setOf("algo", "map", "coords", "package", "ability", "out", "bundle")
+    override val example = "ohd path hilog.txt --bundle com.tencent.compose --algo stack --coords coords.txt --out replay.ohd"
+    override val accepts: Set<String> = setOf("algo", "map", "coords", "ability", "out", "bundle")
+
+    override val maxPositionals = 1
 
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
@@ -42,9 +44,7 @@ class PathCap : Capability {
         } catch (e: IllegalArgumentException) {
             throw OhdError(ExitCode.USAGE, e.message ?: "algo 无效")
         }
-        val pkg = ctx.options.str("package")
-            ?: ctx.options.str("bundle")
-            ?: "com.tencent.compose"
+        val pkg = ctx.options.str("bundle") ?: "com.tencent.compose"
         val ability = ctx.options.str("ability") ?: "EntryAbility"
         val names = PathFromLog.loadKv(ctx.options.str("map")?.let { OhdPath.of(it) })
         val coords = PathFromLog.loadKv(ctx.options.str("coords")?.let { OhdPath.of(it) })

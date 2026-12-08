@@ -50,7 +50,7 @@ class MonitorCap : Capability {
     override val name = "monitor"
     override val summary = "旁路观测：抓 hilog + 周期采样 PSS/Graph/GL/CPU/DMA + 崩溃检测，不注入任何事件"
     override val usage =
-        "ohd monitor [--pid N | --bundle b] [--duration 30m] [--interval 10s] [--tag a,b] [--check-every 2] [--no-hilog] [--no-compress] [--json]"
+        "ohd monitor (--bundle b | --pid N) [--duration 30m] [--interval 10s] [--tag a,b] [--check-every 2] [--no-hilog] [--no-compress] [--json]"
     override val example = "ohd monitor --bundle com.tencent.compose --duration 1h --interval 10s"
     override val accepts: Set<String> =
         setOf(
@@ -75,11 +75,22 @@ class MonitorCap : Capability {
     private data class FaultEvent(val at: Long, val kind: String, val name: String, val file: String?)
 
     override fun run(ctx: RunContext): Int {
+        val bundle = ctx.options.str("bundle")?.takeIf { it.isNotBlank() }
+        val pidRaw = ctx.options.str("pid")?.takeIf { it.isNotBlank() }
+        val explicitPid = pidRaw?.let {
+            it.toIntOrNull() ?: throw OhdError(ExitCode.USAGE, "参数 --pid 不是整数：$it", "填设备上的十进制 pid，用 ohd ps 查")
+        }
+        // 没给目标等于不知道在观测谁：直接报错，不要闷头跑满 duration 才给一份无主数据。
+        if (bundle == null && explicitPid == null) {
+            throw OhdError(
+                ExitCode.USAGE,
+                "monitor 需要观测目标，但没给 --bundle 也没给 --pid",
+                "例：ohd monitor --bundle com.example.app --duration 30m",
+            )
+        }
         val started = Env.nowMillis()
         val hdc = Hdcs.forDevice(ctx)
         val session = Hdcs.session(ctx, "monitor")
-        val bundle = ctx.options.str("bundle")
-        val explicitPid = ctx.options.str("pid")?.toIntOrNull()
         // 旁路观测不该因为「目标不在」就退出：首探等 3s，之后每轮再探一次。
         // 这样「启动即崩」（进程存活时间短于采样间隔）也能靠 faultlog 抓到。
         var pid: Int? = initialPid(hdc, explicitPid, bundle)

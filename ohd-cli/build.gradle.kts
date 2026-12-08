@@ -8,8 +8,24 @@ kotlin {
     jvm()
 
     // 原生入口：产出独立可执行（无 JVM 启动税）
-    macosArm64 { binaries { executable { baseName = "ohd"; entryPoint = "ohd.cli.main" } } }
-    linuxX64 { binaries { executable { baseName = "ohd"; entryPoint = "ohd.cli.main" } } }
+    macosArm64 {
+        binaries {
+            executable {
+                baseName = "ohd"
+                entryPoint = "ohd.cli.main"
+                freeCompilerArgs += listOf("-Xbinary=smallBinary=true")
+            }
+        }
+    }
+    linuxX64 {
+        binaries {
+            executable {
+                baseName = "ohd"
+                entryPoint = "ohd.cli.main"
+                freeCompilerArgs += listOf("-Xbinary=smallBinary=true")
+            }
+        }
+    }
 
     sourceSets {
         val commonMain by getting {
