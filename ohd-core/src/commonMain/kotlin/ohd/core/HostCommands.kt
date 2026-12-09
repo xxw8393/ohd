@@ -23,6 +23,7 @@ object HostCommands {
         Entry("adb", "Android 设备通道"),
         Entry("simctl", "iOS 模拟器通道"),
         Entry("footprint", "iOS 模拟器进程内存采样（模拟器内没有 ps）"),
+        Entry("ps", "宿主进程表：进程树回收 / 时长推断"),
         Entry("java", "Java 扩展 / 日志看门狗 / 并行子进程"),
         Entry("llvm-addr2line", "栈符号化"),
         Entry("llvm-symbolizer", "栈符号化（备用）"),
@@ -71,6 +72,7 @@ object HostCommands {
         "LogCap.kt" to 1,         // 日志泵（spawnDetached）
         "LogWatchdog.kt" to 1,    // 日志看守进程（spawnDetached）
         "MemCap.kt" to 1,         // hidumper --mem
+        "MonitorDuration.kt" to 1, // ps -eo pid=,etime=,args=（推断 monitor 时长；设备侧走 hdc shell 不算启动点）
         "RecordCap.kt" to 1,      // 录屏边跑边读（spawnStreaming）
         "Symbolizer.kt" to 1,     // llvm-symbolizer
         "TouchInjector.kt" to 1,  // idb 注入

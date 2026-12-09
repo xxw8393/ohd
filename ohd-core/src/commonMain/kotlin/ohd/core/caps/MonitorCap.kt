@@ -19,6 +19,10 @@ import ohd.core.OhdError
 import ohd.core.ProcessTrees
 import ohd.core.RunContext
 import ohd.core.Session
+import ohd.core.actions.DriftStat
+import ohd.core.actions.LayoutDrift
+import ohd.core.actions.MonitorDuration
+import ohd.core.actions.ScreenOrientation
 import ohd.core.isoTime
 import ohd.core.parseDurationMs
 import ohd.core.parsers.AndroidParser
@@ -50,12 +54,13 @@ class MonitorCap : Capability {
     override val name = "monitor"
     override val summary = "旁路观测：抓 hilog + 周期采样 PSS/Graph/GL/CPU/DMA + 崩溃检测，不注入任何事件"
     override val usage =
-        "ohd monitor (--bundle b | --pid N) [--duration 30m] [--interval 10s] [--tag a,b] [--check-every 2] [--no-hilog] [--no-compress] [--json]"
-    override val example = "ohd monitor --bundle com.tencent.compose --duration 1h --interval 10s"
+        "ohd monitor (--bundle b | --pid N) [--duration <10m|2h>] [--interval 10s] [--tag a,b] [--check-every 2] [--check-layout] [--layout-drift-pct 10] [--no-hilog] [--no-compress] [--json]"
+    /** 时长缺省不写死：由 [MonitorDuration] 按 bundle 上已在跑的自动化命令决定（扣掉已跑时间）。 */
+    override val example = "ohd monitor --bundle com.tencent.compose --interval 10s"
     override val accepts: Set<String> =
         setOf(
             "pid", "bundle", "duration", "interval", "tag", "match", "exclude", "full", "max-size",
-            "check-every", "no-hilog", "no-compress", "log-compress",
+            "check-every", "check-layout", "layout-drift-pct", "no-hilog", "no-compress", "log-compress",
         )
 
     private data class Sample(
@@ -66,6 +71,8 @@ class MonitorCap : Capability {
         val dmaBytes: Long,
         val dmaEntries: Int,
         val alive: Boolean,
+        /** 本轮采的 pid。崩溃重启会换号，据此区分「进程没了」与「换了新 pid 继续跟」。 */
+        val pid: Int = -1,
         /** 与 pss 同源（同一次 hidumper --mem）：Graph 是窗口合成缓冲，GL 是纹理。-1 表示该设备无此项。 */
         val graphKb: Long = -1L,
         val glKb: Long = -1L,
@@ -96,9 +103,35 @@ class MonitorCap : Capability {
         var pid: Int? = initialPid(hdc, explicitPid, bundle)
 
         val intervalMs = parseDurationMs(ctx.options.str("interval") ?: "10s")
-        val durationMs = parseDurationMs(ctx.options.str("duration") ?: "30m")
+        // 时长：显式给就听显式的；否则跟随该 bundle 上已经在跑的自动化命令，都没有才退默认。
+        // 驱动可能有两个地方：我们自己起的 ohd soak/monkey（宿主进程表），
+        // 或者 DevEco Testing 这类用 hdc shell 起在设备上的工具（设备进程表）——两边都查。
+        val explicitDuration = ctx.options.str("duration")
+        val durationPlan = MonitorDuration.resolve(
+            explicit = explicitDuration,
+            bundle = bundle,
+            // 显式给了就不必去翻进程表。
+            procs = if (explicitDuration.isNullOrBlank()) MonitorDuration.hostProcesses() else null,
+            device = if (explicitDuration.isNullOrBlank()) {
+                MonitorDuration.deviceProcesses { cmd -> hdc.shell(cmd, timeoutMs = 5_000) }
+            } else {
+                null
+            },
+        )
+        val durationMs = durationPlan.durationMs
         if (intervalMs < 500) throw OhdError(ExitCode.USAGE, "interval 不能小于 0.5s", "采样太密会自己抢占设备，污染你要观察的数据")
         val checkEvery = (ctx.options.str("check-every") ?: "2").toIntOrNull()?.coerceAtLeast(1) ?: 2
+        val checkLayout = ctx.options.bool("check-layout")
+        val driftPct = ctx.options.int("layout-drift-pct", 10).coerceIn(0, 100)
+        // 基线必须跨进程留存；同名主体共用一个文件，orientation 不符时由 decode 返回 null 触发重落盘。
+        val layoutBaseDir = Env.home.resolve(".ohd").resolve("layout-baseline")
+        val layoutSubject = (bundle ?: pid?.let { "pid-$it" } ?: "device").replace(Regex("[^A-Za-z0-9._-]"), "_")
+        var layoutOrientation: ScreenOrientation? = null
+        var layoutStat: DriftStat? = null
+        var layoutRounds = 0
+        // 同一份漂移签名只在首次出现时报一次，避免长跑刷屏
+        var lastDriftSig = ""
+        var layoutSkipReported = false
 
         // ---- 1. hilog：全程落盘（与 monkey 同一套 pump，行为一致）----
         val hilogPath = startHilog(ctx, hdc, session)
@@ -112,9 +145,10 @@ class MonitorCap : Capability {
                 listOf(
                     "PID" to (pid?.toString() ?: "未出现（每轮重试）"),
                     "应用" to (bundle ?: "-"),
-                    "时长" to humanDuration(durationMs),
+                    "时长" to "${humanDuration(durationMs)}（${durationPlan.source}）",
                     "采样间隔" to humanDuration(intervalMs),
                     "故障巡检" to "每 $checkEvery 轮",
+                    "布局巡检" to if (checkLayout) "每 $checkEvery 轮，漂移阈值 $driftPct%" else "关闭",
                     "日志" to (hilogPath?.toAbsolutePath()?.toString() ?: "关闭"),
                     "动作注入" to "无（由外部工具驱动）",
                 ),
@@ -141,10 +175,18 @@ class MonitorCap : Capability {
                 val t0 = Env.nowMillis()
                 rounds = i
 
-                if (pid == null) pid = resolvePidOrNull(hdc, explicitPid, bundle)
+                // 进程死了要能跟上：崩了之后系统会重启应用并换一个新的 pid，
+                // 只认第一次解析出来的 pid 会一直采到 0（hidumper 对死 pid 仍返回 exit 0，
+                // 只把 "No such process" 写在 stdout 里，所以活着与否不能只看退出码）。
+                // 每轮都按 bundle 重新对一次；给了 --pid 就只认那个 pid，不跟换号。
+                if (bundle != null && explicitPid == null) {
+                    pid = resolvePidOrNull(hdc, null, bundle)
+                } else if (pid == null) {
+                    pid = resolvePidOrNull(hdc, explicitPid, bundle)
+                }
                 val cur = pid
                 val memR = cur?.let { Hdcs.sh(session, hdc, PlatformCmds.memCommand(hdc.kind, it), 25_000) }
-                val memRaw = memR?.takeIf { it.ok }?.stdout
+                val memRaw = memR?.takeIf { it.ok && !it.stdout.contains("No such process") }?.stdout
                 // 分类表在同一次 hidumper 输出里就有，不额外打设备：Graph/GL 才是 CMP 泄露的主信号，
                 // 总 PSS 会被 GC / dalvik 抖动掩盖，单值看不出「是泄露还是正常驻留」。
                 var pss = -1L
@@ -168,7 +210,17 @@ class MonitorCap : Capability {
                         nativeHeapKb = (rep.row("native heap") ?: rep.row("Native Heap"))?.pssKb ?: -1L
                     }
                 }
-                val alive = memR?.ok == true
+                // 「活着」判据：pid 在，且 hidumper 没说 no such process。
+                // - 不拿退出码：OHOS 的 hidumper 对已死的 pid 也返回 exit 0。
+                // - 不拿内存是否解析成功：解析失败可能只是超时。
+                // - memR == null（hdc 超时/通道抖动）不算死，当作本轮采空。
+                // 「活着」判据：pid 在，且 hidumper 没说 no such process。
+                // - 不拿退出码：OHOS 的 hidumper 对已死的 pid 也返回 exit 0。
+                // - 不拿内存是否解析成功：解析失败可能只是超时。
+                // - memR == null（hdc 超时/通道抖动）不算死，当作本轮采空。
+                val gone = memR != null && memR.ok &&
+                    hdc.kind != DeviceKind.ANDROID && memR.stdout.contains("No such process")
+                val alive = cur != null && !gone
                 val cpu = if (cur != null) runCatching {
                     val raw = Hdcs.sh(session, hdc, PlatformCmds.cpuCommand(hdc.kind, cur), 25_000).stdout
                     if (hdc.kind == DeviceKind.ANDROID) AndroidParser.cpuPercent(raw, cur) ?: 0.0
@@ -188,6 +240,7 @@ class MonitorCap : Capability {
 
                 val smp = Sample(
                     i, Env.nowMillis(), pss, cpu, dmaBytes, dmaEntries, alive,
+                    pid = cur ?: -1,
                     graphKb = graphKb,
                     glKb = glKb,
                     nativeHeapKb = nativeHeapKb,
@@ -228,6 +281,65 @@ class MonitorCap : Capability {
                     }
                 }
 
+                // ---- 3b. 布局巡检：先定横竖屏，再比节点内容漂移 ----
+                // 横竖屏是两套布局，只跟同方向的基线比；方向由节点树几何反推（dumpLayout 不带旋转字段）。
+                if (checkLayout && (i % checkEvery == 0 || i == total)) {
+                    val shot = runCatching { DeviceOps.captureLayout(hdc, session, bundle = bundle) }.getOrNull()
+                    if (shot == null) {
+                        if (!layoutSkipReported) {
+                            layoutSkipReported = true
+                            ctx.out.note("LAYOUT_SKIP", "info", "dumpLayout 取不到节点树，跳过布局比对")
+                        }
+                    } else {
+                        val keys = LayoutDrift.nodeKeys(shot.roots)
+                        val ori = LayoutDrift.orientationOf(shot.roots)
+                        val baseFile = layoutBaseDir.resolve("${ori.key}-$layoutSubject.txt")
+                        val base = if (keys.isNotEmpty() && ori.comparable && fs.exists(baseFile)) {
+                            LayoutDrift.decode(runCatching { fs.readString(baseFile) }.getOrDefault(""), ori)
+                        } else {
+                            null
+                        }
+                        when {
+                            keys.isEmpty() || !ori.comparable -> {
+                                // 方向判不出（节点树没有有效包围盒）就不比，也不落盘，免得污染基线
+                                if (!layoutSkipReported) {
+                                    layoutSkipReported = true
+                                    ctx.out.note("LAYOUT_SKIP", "info", "方向无法判定（${ori.key}），跳过布局比对")
+                                }
+                            }
+                            base == null -> {
+                                // 没有同方向基线（首次跑 / 刚从竖屏转横屏）：落盘当基线，不算漂移
+                                layoutOrientation = ori
+                                runCatching {
+                                    fs.createDirectories(layoutBaseDir)
+                                    fs.writeString(baseFile, LayoutDrift.encode(ori, keys))
+                                }
+                            }
+                            else -> {
+                                layoutOrientation = ori
+                                val stat = LayoutDrift.compare(base, keys)
+                                layoutStat = stat
+                                layoutRounds++
+                                val sig = "${stat.changedCount}/${stat.baseCount}/${stat.curCount}"
+                                if (stat.pct <= driftPct) {
+                                    lastDriftSig = ""  // 回到阈值内，下次再超阈值要重新报
+                                } else if (sig != lastDriftSig) {
+                                    lastDriftSig = sig
+                                    val sample = LayoutDrift.sampleLines(stat)
+                                    ctx.out.note(
+                                        "LAYOUT_DRIFT",
+                                        "warn",
+                                        "${ori.key} 布局相对基线有 ${stat.changedCount} 个节点不一致" +
+                                            "（${fmt("%.1f", stat.pct)}% > 阈值 $driftPct%，" +
+                                            "基线 ${stat.baseCount} / 当前 ${stat.curCount}）" +
+                                            (if (sample.isEmpty()) "" else sample.joinToString("；", "：")),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val remain = intervalMs - (Env.nowMillis() - t0)
                 val sleepMs = if (remain > 0) remain else 200L
                 if (i < total) Env.sleepMillis(minOf(sleepMs, maxOf(0, deadline - Env.nowMillis())))
@@ -248,8 +360,16 @@ class MonitorCap : Capability {
         if (csv != null) session.register(csv, "monitor-csv")
 
         val crashed = faults.any { it.kind.equals("cppcrash", true) || it.kind.equals("jscrash", true) }
+        // 采到的 pid 换过号 = 应用崩过又被拉起来了（或外部重启），这跟「进程没了」是两件事：
+        // 前者的后续轮次有数据，不能算进 died。
+        val pidSwitches = (samples.map { it.pid }.filter { it > 0 }.distinct().size - 1).coerceAtLeast(0)
         val died = samples.count { !it.alive }
-        session?.verdict = if (crashed) "CRASH" else if (died > 0) "PROC_GONE" else "OK"
+        session?.verdict = when {
+            crashed -> "CRASH"
+            died == samples.size -> "PROC_GONE"
+            died > 0 -> "PROC_FLAP"
+            else -> "OK"
+        }
 
         val live = samples.filter { it.alive }
         val spanSec = (samples.last().ms - samples.first().ms) / 1000.0
@@ -271,8 +391,11 @@ class MonitorCap : Capability {
             val data = buildJsonObject {
                 put("schema", "ohd-monitor/1")
                 put("pid", pid ?: -1)
+                put("pidSwitches", pidSwitches)
                 put("samples", samples.size)
                 put("spanSec", spanSec)
+                put("durationMs", durationMs)
+                put("durationSource", durationPlan.source)
                 put("pssFirstKb", pssFirst)
                 put("pssLastKb", pssLast)
                 put("pssPeakKb", peak)
@@ -284,8 +407,12 @@ class MonitorCap : Capability {
                 put("glPeakKb", glPeak)
                 put("aliveRounds", samples.count { it.alive })
                 put("deadRounds", died)
-                put("verdict", if (crashed) "CRASH" else if (died > 0) "PROC_GONE" else "OK")
+                put("verdict", session?.verdict ?: (if (crashed) "CRASH" else if (died > 0) "PROC_GONE" else "OK"))
                 put("hilog", hilogPath?.toAbsolutePath()?.toString() ?: "")
+                put("layoutCheck", checkLayout)
+                put("layoutOrientation", layoutOrientation?.key ?: "unknown")
+                put("layoutDriftPct", layoutStat?.pct ?: -1.0)
+                put("layoutChanged", layoutStat?.changedCount ?: -1)
                 put("csv", csv?.toAbsolutePath()?.toString() ?: "")
                 put("faults", buildJsonArray {
                     faults.forEach { f ->
@@ -299,6 +426,7 @@ class MonitorCap : Capability {
                         add(buildJsonObject {
                             put("i", s.i); put("time", isoTime(s.ms)); put("pssKb", s.pssKb)
                             put("cpu", s.cpu); put("dmaBytes", s.dmaBytes); put("alive", s.alive)
+                            put("pid", s.pid)
                             put("graphKb", s.graphKb); put("glKb", s.glKb); put("nativeHeapKb", s.nativeHeapKb)
                         })
                     }
@@ -309,6 +437,10 @@ class MonitorCap : Capability {
         }
 
         println()
+        val layoutSummary = layoutStat?.let { st ->
+            "${layoutOrientation?.key ?: "unknown"} 不一致 ${st.changedCount} 节点 / " +
+                "${fmt("%.1f", st.pct)}%（阈值 $driftPct%，比 $layoutRounds 轮）"
+        } ?: if (checkLayout) "无同方向基线（已落盘，下轮起比对）" else "关闭"
         ctx.out.kv(
             listOf(
                 "轮次" to "$rounds / ${fmt("%.1f", spanSec)}s",
@@ -322,10 +454,12 @@ class MonitorCap : Capability {
                 "CPU" to fmt("均值 %.1f%% / 峰 %.1f%%", cpuAvg, cpuPeak),
                 "进程" to when {
                     live.isEmpty() -> "全程未出现"
+                    pidSwitches > 0 -> "pid 换过 $pidSwitches 次（崩溃被重启，已自动跟新 pid）"
                     died == 0 -> "全程存活"
                     else -> "$died 轮无响应"
                 },
                 "崩溃" to if (faults.isEmpty()) "无新增" else "${faults.size} 次",
+                "布局" to layoutSummary,
                 "日志" to (hilogPath?.toAbsolutePath()?.toString() ?: "-"),
                 "采样表" to (csv?.toAbsolutePath()?.toString() ?: "-"),
             ),
@@ -336,8 +470,13 @@ class MonitorCap : Capability {
             ctx.out.note("CRASH_DETECTED", "warn", "本轮观测到崩溃；动作不是 ohd 施加的，复现路径请对照外部驱动工具的操作序列")
             return ExitCode.ASSERT_FAILED
         }
-        if (died > 0) {
-            ctx.out.note("PROC_GONE", "warn", "进程中途无响应/退出；先确认外部工具是否主动 kill，再判是否异常")
+        if (died > 0 && died < samples.size) {
+            ctx.out.note("PROC_FLAP", "warn", "有 $died 轮采不到目标进程（进入过但中途消失）；先确认外部工具是否主动 kill，再判是否异常")
+        } else if (died > 0) {
+            ctx.out.note("PROC_GONE", "warn", "目标进程全程采不到；先确认外部工具是否主动 kill，再判是否异常")
+        }
+        if (pidSwitches > 0) {
+            ctx.out.note("PROC_RESPAWN", "warn", "目标进程换过 $pidSwitches 次 pid（崩溃后由系统/外部工具重启）；换号前后数据不可直接连成一条曲线")
         }
         return ExitCode.OK
     }

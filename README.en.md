@@ -263,8 +263,13 @@ ohd soak --bundle com.example.app --duration 10h --interval 60s   # observe only
 ohd soak --bundle com.example.app --duration 10h --drive <script.ohd>
 
 # Actions come from elsewhere; this only records (run tap/replay/uitest in another window,
-# watch logs + memory + crashes here)
-ohd monitor --bundle com.example.app --duration 30m --interval 5s
+# watch logs + memory + crashes here); no --duration means: inherit it from whatever
+# soak/monkey command already drives this bundle, else fall back to 30m
+ohd monitor --bundle com.example.app --interval 5s
+
+# Also watch layout drift: resolve orientation first, compare only with the same-orientation
+# baseline, warn once the share of mismatching nodes exceeds 10%
+ohd monitor --bundle com.example.app --check-layout --layout-drift-pct 10
 ```
 
 ## Cross-platform: Android

@@ -116,7 +116,7 @@ private val VALUED_OPTIONS = setOf(
     "bundle", "pid", "ability", "abi", "a", "b",
     // 时长与节奏
     "duration", "fps", "interval", "step-interval", "count", "check-every", "sample-every",
-    "stagnate", "layout-ttl", "batch", "max-steps", "seed",
+    "stagnate", "layout-ttl", "layout-drift-pct", "batch", "max-steps", "seed",
     "until-stable", "stable-eps", "metrics", "rounds", "sleep-ms", "event-mask", "weights",
     // 观测范围
     "top", "limit", "since", "tail", "depth", "grep", "type", "id", "display",

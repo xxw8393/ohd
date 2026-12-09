@@ -254,7 +254,11 @@ ohd soak --bundle com.example.app --duration 10h --interval 60s   # 纯观测（
 ohd soak --bundle com.example.app --duration 10h --drive <脚本.ohd>
 
 # 动作由别的工具给、自己只记录（另一个窗口跑 tap/replay/uitest，这里盯日志+内存+崩溃）
-ohd monitor --bundle com.example.app --duration 30m --interval 5s
+# 不写 --duration：时长跟随该 bundle 上已在跑的 soak/monkey 等命令（都没有才用 30m）
+ohd monitor --bundle com.example.app --interval 5s
+
+# 顺带盯布局漂移：先判横竖屏，只跟同方向基线比，不一致节点占比超 10% 才告警
+ohd monitor --bundle com.example.app --check-layout --layout-drift-pct 10
 ```
 
 ## 跨平台：Android
