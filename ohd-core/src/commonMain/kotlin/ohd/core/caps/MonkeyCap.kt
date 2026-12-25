@@ -21,6 +21,7 @@ import ohd.core.ProcessTrees
 import ohd.core.RunContext
 import ohd.core.Session
 import ohd.core.actions.LayoutCache
+import ohd.core.actions.LibknBackup
 import ohd.core.actions.MonkeyMapGuide
 import ohd.core.actions.UiActions
 import ohd.core.actions.WorldMap
@@ -120,6 +121,7 @@ class MonkeyCap : Capability {
         val session = Hdcs.session(ctx, "monkey")
         val bundle = ctx.options.str("bundle")
         val pid = DeviceOps.resolvePid(hdc, ctx.options.str("pid")?.toIntOrNull(), bundle)
+        LibknBackup.ensure(hdc, ctx.out)
 
         val intervalMs = parseDurationMs(ctx.options.str("step-interval") ?: "800ms")
         val durationMs = parseDurationMs(ctx.options.str("duration") ?: "10m")

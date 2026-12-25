@@ -13,6 +13,7 @@ import ohd.core.OhdError
 import ohd.core.RunContext
 import ohd.core.Session
 import ohd.core.DeviceOps
+import ohd.core.actions.LibknBackup
 import ohd.core.actions.UiActions
 import ohd.core.parsers.CpuParser
 import ohd.core.parsers.DmabufParser
@@ -57,6 +58,7 @@ class SoakCap : Capability {
         val hdc = Hdcs.forDevice(ctx)
         val session = Hdcs.session(ctx, "soak")
         val pid = DeviceOps.resolvePid(hdc, ctx.options.str("pid")?.toIntOrNull(), ctx.options.str("bundle"))
+        LibknBackup.ensure(hdc, ctx.out)
 
         val intervalMs = parseDurationMs(ctx.options.str("interval") ?: "10s")
         val durationMs = parseDurationMs(ctx.options.str("duration") ?: "10m")

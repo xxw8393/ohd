@@ -21,6 +21,7 @@ import ohd.core.caps.ConfigCap
 import ohd.core.caps.CpuCap
 import ohd.core.caps.DevicesCap
 import ohd.core.caps.DmabufCap
+import ohd.core.caps.GpuCtxCap
 import ohd.core.caps.ReportCap
 import ohd.core.caps.ReproCap
 import ohd.core.caps.MonkeyCap
@@ -348,6 +349,7 @@ private fun caps(): Map<String, Capability> = linkedMapOf(
     "triage" to TriageCap(),
     "path" to PathCap(),
     "dmabuf" to DmabufCap(),
+    "gpuctx" to GpuCtxCap(),
     "report" to ReportCap(),
     "repro" to ReproCap(),
     "soak" to SoakCap(),

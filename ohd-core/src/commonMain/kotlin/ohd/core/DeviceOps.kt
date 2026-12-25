@@ -113,8 +113,22 @@ object DeviceOps {
         if (hdc.kind != DeviceKind.OHOS) return false
         ensureTmp(hdc)
         val remote = "$TMP/a11y-ping.json"
-        val dump = hdc.shell("uitest dumpLayout -p $remote", 30_000)
+        val dump = hdc.shell(ohosDumpLayoutCmd(remote), 30_000)
         return dump.ok
+    }
+
+    /**
+     * 设备端 dumpLayout 统一前缀：本地 hdc.shell 超时只杀掉本地 hdc，设备端 uitest 会残留
+     * 并堵住后续 dump（实测残留存在时后续 dump 满载 30s 超时）。
+     * 用设备端 timeout 让进程先于本地 30s 自杀（-k 1 兜底强杀）。
+     */
+    private fun ohosDumpLayoutCmd(
+        remote: String,
+        filter: String = "",
+        rich: Boolean = false,
+    ): String = buildString {
+        append("/bin/timeout -k 1 25 uitest dumpLayout -p ").append(remote).append(filter)
+        if (rich) append(" -a")
     }
 
     data class LayoutCapture(val roots: List<LayoutNode>, val file: OhdPath?) {
@@ -169,10 +183,7 @@ object DeviceOps {
         // 每变一秒就生成一个新 pageId，同场景永远凑不出「对照页」，
         // coordsStable 只能退回 seenCount 启发式，map-first 可用率因此被压到 19.8%。
         val filter = bundle?.takeIf { it.isNotBlank() }?.let { b -> " -b $b" }.orEmpty()
-        val cmd = buildString {
-            append("uitest dumpLayout -p ").append(remote).append(filter)
-            if (rich) append(" -a")
-        }
+        val cmd = ohosDumpLayoutCmd(remote, filter, rich)
         val dump = hdc.shell(cmd, 30_000)
         if (!dump.ok) {
             // 无障碍进程可能被杀：作废缓存，下一轮重新探测，避免一直跳过检查

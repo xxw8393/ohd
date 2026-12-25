@@ -9,6 +9,7 @@ import ohd.core.DeviceManager
 import ohd.core.ExitCode
 import ohd.core.DeviceKind
 import ohd.core.Devices
+import ohd.core.actions.MonitorDuration
 import ohd.core.actions.WorldMap
 import ohd.core.Hdc
 import ohd.core.OhdConfig
@@ -169,7 +170,40 @@ class DoctorCap : Capability {
         // 世界地图体检：膨胀与垃圾数据会直接拖慢每次 go/tree（21MB 单文件一次 encode 就 400ms）
         checks += worldMapChecks()
 
+        checks += orphanHilogChecks()
+
         return finish(ctx, checks, started)
+    }
+
+    /**
+     * 孤儿日志泵体检。
+     *
+     * `monitor`/`log start` 起的 hilog 流由 `onExitCleanup` 回收，但父进程被
+     * SIGKILL 或终端断电时回调不执行，留下 `hdc -t <设备> shell hilog` 长连接。
+     * 这类残留的判据只有「父进程已死但 hdc 还挂着」，宿主进程表里能直接看出来。
+     */
+    private fun orphanHilogChecks(): List<Check> {
+        val procs = MonitorDuration.hostProcesses()
+            ?: return listOf(Check.warn("hilog.orphan", "无法读取宿主进程表，跳过"))
+        val pumps = procs.filter { it.args.contains("shell") && it.args.contains("hilog") }
+        if (pumps.isEmpty()) return listOf(Check.ok("hilog.orphan", "无残留 hilog 流"))
+        // 判据：泵进程本身还活着，但没有任何存活的 ohd 父进程在照看它。
+        // 排除当前正在执行的 `ohd doctor` 自身，否则 `ohdAlive` 恒为 true。
+        val ohdAlive = procs.any { p ->
+            !p.args.contains("doctor") &&
+                p.args.any { it.endsWith("ohd") || it.endsWith("ohd.kexe") }
+        }
+        return if (ohdAlive) {
+            listOf(Check.ok("hilog.orphan", "${pumps.size} 条 hilog 流，ohd 存活"))
+        } else {
+            listOf(
+                Check.warn(
+                    "hilog.orphan",
+                    "${pumps.size} 条 hilog 流但无 ohd 父进程（pid " +
+                        "${pumps.joinToString(",") { it.pid.toString() }}）—— 残留连接，可 kill 后重试",
+                ),
+            )
+        }
     }
 
     /**

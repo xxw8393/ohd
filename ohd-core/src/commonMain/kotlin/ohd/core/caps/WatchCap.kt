@@ -7,6 +7,7 @@ import ohd.core.Capability
 import ohd.core.DeviceOps
 import ohd.core.ExitCode
 import ohd.core.Hdcs
+import ohd.core.actions.LibknBackup
 import ohd.core.analysis.Trend
 import ohd.core.isoTime
 import ohd.core.OhdError
@@ -45,6 +46,7 @@ class WatchCap : Capability {
         val hdc = Hdcs.forDevice(ctx)
         val session = Hdcs.session(ctx, "watch")
         val pid = DeviceOps.resolvePid(hdc, ctx.options.str("pid")?.toIntOrNull(), ctx.options.str("bundle"))
+        LibknBackup.ensure(hdc, ctx.out)
         val metrics = (ctx.options.str("metrics") ?: "pss,graph,gl,cpu")
             .split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val interval = parseDurationMs(ctx.options.str("interval") ?: "1s")

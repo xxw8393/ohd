@@ -194,14 +194,20 @@ class AbCap : Capability {
         }.getOrDefault("")
 
         // 每次都是冷启动，否则 A 的残留状态会污染 B
-        val launchCmd = PlatformCmds.launchCommand(hdc.kind, bundle, "EntryAbility")
-        val stopCmd = PlatformCmds.forceStopCommand(hdc.kind, bundle)
+        val doStop: () -> Unit = {
+            if (hdc.kind == DeviceKind.IOS) hdc.run(listOf("terminate", bundle), timeoutMs = 15_000)
+            else hdc.shell(PlatformCmds.forceStopCommand(hdc.kind, bundle), 15_000)
+        }
+        val doLaunch = {
+            if (hdc.kind == DeviceKind.IOS) hdc.run(listOf("launch", bundle), timeoutMs = 15_000)
+            else hdc.shell(PlatformCmds.launchCommand(hdc.kind, bundle, "EntryAbility"), 15_000)
+        }
 
-        hdc.shell(stopCmd, 15_000)
+        doStop()
         Env.sleepMillis(800)
-        val start = hdc.shell(launchCmd, 15_000)
+        val start = doLaunch()
         if (!start.ok) {
-            throw OhdError(ExitCode.USAGE, "[$label] 启动失败：${start.stdout.trim().take(200)}")
+            throw OhdError(ExitCode.USAGE, "[$label] 启动失败：${(start.stdout + start.stderr).trim().take(200)}")
         }
         Env.sleepMillis(1500)
 
@@ -225,7 +231,7 @@ class AbCap : Capability {
 
             if (!hdc.shell("pidof $bundle", 8_000).stdout.trim().equals(pid.toString())) {
                 crashes++
-                hdc.shell(launchCmd, 15_000)
+                doLaunch()
                 Env.sleepMillis(1200)
             }
 

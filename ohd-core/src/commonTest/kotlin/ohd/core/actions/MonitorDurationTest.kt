@@ -149,7 +149,7 @@ class MonitorDurationTest {
             device = listOf(dev),
         )
         assertEquals((96_456L - 4_712) * 1_000, plan.durationMs)
-        assertEquals("跟随 设备侧 kingkong -T 命令 pid 61320 的 96456s，已跑 4712s，剩余 91684s", plan.source)
+        assertEquals("跟随 设备侧 kingkong -T 命令 pid 61320 的 96456s，已跑 4712s，剩余 91744s", plan.source)
     }
 
     @Test

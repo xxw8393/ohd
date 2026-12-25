@@ -407,9 +407,16 @@ class GoCap : Capability {
                 return true
             }
             expectOk = UiNav.pollLight(expectTimeout, maxDumps = 2, sample = ::sampleExpect) == true
+            val expectOnSamePage = expectOk && fromPageId != null && toPageId == fromPageId
+            if (expectOnSamePage) expectOk = false
             expectMs = Env.nowMillis() - tExpect
             if (!expectOk) {
-                ctx.out.note("EXPECT_MISS", "warn", "点后未见「$expect」（≤2 dump）")
+                ctx.out.note(
+                    "EXPECT_MISS",
+                    "warn",
+                    if (expectOnSamePage) "命中「$expect」但仍在点击前页面"
+                    else "点后未见「$expect」（≤2 dump）",
+                )
                 if (mapFirstHit) {
                     WorldMap.invalidateItemCoords(mapBundle, mapTapPageId ?: banFrom, tapLabel)
                     ctx.out.note("MAP_STALE", "warn", "已作废地图坐标「$tapLabel」，下次将 dump 认路")
@@ -438,8 +445,12 @@ class GoCap : Capability {
                 }
                 throw OhdError(
                     ExitCode.ASSERT_FAILED,
-                    "验标失败：点击「$grep」后未见「$expect」" +
-                        if (pidBefore != null) "（pid 未变 $pidBefore）" else "",
+                    if (expectOnSamePage) {
+                        "验标失败：命中「$expect」但仍在点击前页面"
+                    } else {
+                        "验标失败：点击「$grep」后未见「$expect」" +
+                            if (pidBefore != null) "（pid 未变 $pidBefore）" else ""
+                    },
                     if (mapFirstHit) "地图坐标可能过期；去掉 --map-first 重试" else "本轮证据作废",
                 )
             }
@@ -749,10 +760,11 @@ class BackCap : Capability {
             throw OhdError(ExitCode.UNSUPPORTED, "Back 失败：${r.detail}")
         }
         val restored = LayoutCache.noteBack(hdc)
-        WorldMap.noteBack(mapBundle)
+        val backToPageId = WorldMap.noteBack(mapBundle)
         if (settleMs > 0) Env.sleepMillis(settleMs)
 
         var expectMs = 0L
+        var matchedPageId: String? = null
         if (expect != null) {
             val t0 = Env.nowMillis()
             fun sampleBack(): Boolean? {
@@ -763,16 +775,30 @@ class BackCap : Capability {
                 if (!UiNav.anyMatch(flat, expect)) return null
                 LayoutCache.put(hdc, flat)
                 // 同 go：Back 后验标命中的元素就是这一页的身份
-                WorldMap.observePage(mapBundle, flat, landmark = expect)
+                matchedPageId = WorldMap.observePage(mapBundle, flat, landmark = expect).id
                 return true
             }
             val ok = UiNav.pollLight(timeoutMs, maxDumps = 2, sample = ::sampleBack) == true
             expectMs = Env.nowMillis() - t0
-            if (!ok) {
-                ctx.out.note("EXPECT_MISS", "warn", "Back 后未见「$expect」")
+            if (ok && backToPageId == null) {
+                ctx.out.note(
+                    "EXPECT_NO_TARGET",
+                    "warn",
+                    "返回栈为空或未收录返回页，无法核对「$expect」所在页",
+                )
+            }
+            val onWrongPage = ok && backToPageId != null && matchedPageId != null &&
+                matchedPageId != backToPageId
+            if (!ok || onWrongPage) {
+                ctx.out.note(
+                    "EXPECT_MISS",
+                    "warn",
+                    if (onWrongPage) "Back 后命中「$expect」但不在期望页" else "Back 后未见「$expect」",
+                )
                 throw OhdError(
                     ExitCode.ASSERT_FAILED,
-                    "验标失败：Back 后未见「$expect」",
+                    if (onWrongPage) "验标失败：Back 后命中「$expect」但不在期望页"
+                    else "验标失败：Back 后未见「$expect」",
                     "本轮证据作废",
                 )
             }
@@ -842,6 +868,10 @@ class LoopCap : Capability {
         )
 
         val backValues = buildMap<String, String> {
+            // 设备选择必须跟着透传，否则 `ohd --device X loop` 只有 go 命中 X，
+            // back 退回默认设备，循环从第一轮就跑到别的设备上。
+            ctx.options.str("device")?.let { put("device", it) }
+            ctx.options.str("platform")?.let { put("platform", it) }
             ctx.options.str("bundle")?.let { put("bundle", it) }
             ctx.options.str("ability")?.let { put("ability", it) }
             ctx.options.str("settle")?.let { put("settle", it) }

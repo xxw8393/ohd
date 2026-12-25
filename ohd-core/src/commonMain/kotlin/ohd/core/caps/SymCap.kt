@@ -5,6 +5,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ohd.core.Capability
 import ohd.core.ExitCode
+import ohd.core.actions.LibknBackup
 import ohd.core.Hdc
 import ohd.core.Hdcs
 import ohd.core.JsonOut
@@ -63,7 +64,7 @@ class SymCap : Capability {
             ?: emptyList()
         val autoSo = !ctx.options.bool("no-auto-so")
         val discovered = if (autoSo) discoverSoDirs(ctx.cwd) else emptyList()
-        val soDirs = (explicitDirs + hapDirs + discovered).distinct()
+        val soDirs = (explicitDirs + hapDirs + discovered + listOf(LibknBackup.cacheDir())).distinct()
         if (soDirs.isEmpty()) {
             ctx.out.note(
                 "NO_SO_DIR",

@@ -29,7 +29,7 @@ import ohd.platform.fs
 import ohd.platform.OhdPath
 import ohd.platform.TimeFmt
 import ohd.platform.spawnDetached
-import ohd.platform.onExitCleanup
+import ohd.platform.isProcessAlive
 import ohd.platform.onExitCleanup
 import ohd.platform.Mutex
 import ohd.platform.Stdio
@@ -143,6 +143,26 @@ class LogCap : Capability {
         val session = Hdcs.session(ctx, "log")
             ?: throw OhdError(ExitCode.USAGE, "log start 必须落盘（不要加 --no-archive）", "示例：ohd log start --tag Konan_main（--no-archive 只用于一次性命令）")
         if (ctx.options.bool("clear")) Hdcs.sh(session, hdc, "hilog -r", 15_000)
+
+        // 重复 start 会覆盖状态文件，上一次的泵进程从此没有任何记录指向它，
+        // 变成永久孤儿（实测残留 `hdc ... shell hilog -v color` 长连接不断）。
+        // 这里先接管：还活着就拒绝并给出 stop 指引，死了就清掉僵尸状态。
+        // 用写入侧同一个 statePath：resolveStatePath 会回退到别的设备的状态文件，
+        // 拿它判重会误拦多设备并行。
+        val stalePath = statePath(ctx)
+        val stale = readJsonFile(stalePath)
+        if (stale != null) {
+            val stalePid = stale.long("pumpPid") ?: stale.long("pid")
+            val alive = stalePid != null && isProcessAlive(stalePid)
+            if (alive) {
+                throw OhdError(
+                    ExitCode.USAGE,
+                    "已有日志流在跑（pid $stalePid），继续 start 会让它变成无法回收的孤儿",
+                    "先执行 ohd log stop --device ${hdc.connectKey ?: "<设备>"}，或在旧状态确认过期后删除 $stalePath",
+                )
+            }
+            fs.deleteIfExists(stalePath)
+        }
 
         val maxBytes = try {
             LogWatchdog.parseSize(ctx.options.str("max-size"))

@@ -4,7 +4,9 @@
 
 把「操作真机 / 取证 / 性能观测」收敛为一个跨平台 CLI：默认给人读的紧凑输出，`--json` 给 agent 消费，产物统一归档并带 manifest。
 
-平台：**OHOS**（hdc）/ **Android**（adb）/ **iOS**（simctl 模拟器、devicectl 真机、idb 触摸注入）。`--platform` 可显式指定，默认自动探测。
+平台：**OHOS**（hdc，**当前主力**）/ **Android**（adb）/ **iOS**（simctl 模拟器、devicectl 真机、idb 触摸注入）。`--platform` 可显式指定，默认自动探测。
+
+> **平台支持说明**：当前以 **OHOS** 能力为主；Android 与 iOS 真机后续会在工作中需要时再做增强。
 
 **双运行时**：Kotlin Multiplatform 编译，同一份代码出两种产物——原生可执行（启动约 6ms）
 与 JVM 版（约 51ms，含 CDS）。`dist/ohd` 优先用原生，找不到自动回退 JVM。
