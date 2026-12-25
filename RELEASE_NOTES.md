@@ -1,3 +1,26 @@
+# Release Notes — ohd v0.4.0
+
+> 发布日期：2026-12-25 · 相对 `v0.3.1`
+
+---
+
+### 概要
+
+- **新增 `ohd gpuctx`**：解析 `hidumper -s RenderService -a dumpGpuMem` 的 GPU Memory 段（`hvgr0` 总值与 `kmd-ctx_*`），按 `VK`/`GLCL` 分组展示占用大头。
+- **压测/连招前的 `libkn.so` 符号化兜底**：`monkey` / `soak` / `watch` 启动前尝试备份设备端 `libkn.so`（无权限时检查 `OHD_SO_DIR` 并给出告警），`sym` 默认将 `~/.ohd/so-cache` 纳入搜索路径。
+- **`monitor` 时长与崩溃跟随**：默认时长自动跟随同 bundle 仍在跑的自动化命令（含设备侧 `kingkong -T`），崩溃重启后自动跟随新 pid；循环间隔保底 200ms 防止高 CPU 空转。
+- **CLI 易用性重构 + `setup` 首次配置 + 内存分账分析**：简化命令入口，补齐首次环境配置与内存分账能力。
+- **稳定性与校验加固**：
+  - `DeviceOps`：`uitest dumpLayout` 统一加 `/bin/timeout -k 1 25`，避免设备端残留进程堵住后续 dump。
+  - `LogCap`：`log start` 重复启动前检查状态文件，防止遗留孤儿 hilog 泵。
+  - `DoctorCap`：新增 `hilog.orphan` 体检（排除当前 `doctor` 进程自身）。
+  - `GoCap` / `BackCap` / `LoopCap`：加强同页/目标页验标校验，`loop` 透传 `--device` / `--platform`。
+  - `MonkeyCap`：OHOS 压测期间保持亮屏并在退出时恢复；修复 `hdc.kind == DeviceKind.OHOS` 判断。
+- **性能优化**：降低采样时的 CPU 与内存开销。
+- **单测**：新增 `GpuCtxParserTest`；修正 `MonitorDurationTest` 断言。
+
+---
+
 # Release Notes — ohd v0.3.1
 
 > 发布日期：2026-12-01 · 相对 `v0.3.0`（`6490f00`）
