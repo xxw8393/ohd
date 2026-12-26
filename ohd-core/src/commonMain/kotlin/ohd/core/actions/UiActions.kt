@@ -204,6 +204,23 @@ object UiActions {
      * `shellCommand` 对 iOS 返回 null 的语义保持不变——那条路径确实不存在。
      */
     fun perform(hdc: Hdc, a: Action, timeoutMs: Long = 20_000): Executed {
+        if (hdc.kind == DeviceKind.OHOS) {
+            val agent = ohd.core.OhosAgentTransports.get(hdc)
+            if (agent != null) {
+                val handled = when (a.kind) {
+                    Kind.TAP -> agent.tap(a.args[0].toInt(), a.args[1].toInt(), timeoutMs)
+                    Kind.SWIPE -> agent.swipe(
+                        a.args[0].toInt(), a.args[1].toInt(),
+                        a.args[2].toInt(), a.args[3].toInt(),
+                        a.args.getOrNull(4)?.toIntOrNull() ?: 600,
+                        timeoutMs,
+                    )
+                    Kind.KEY -> agent.key(a.args.firstOrNull().orEmpty(), timeoutMs)
+                    else -> false
+                }
+                if (handled) return Executed(true, "")
+            }
+        }
         if (hdc.kind == DeviceKind.IOS || hdc.kind == DeviceKind.IOS_DEVICE) {
             val exe = IdbInjector.locate(null)
                 ?: return Executed(false, "未找到 idb：pip3 install fb-idb 或设置 OHD_IDB")

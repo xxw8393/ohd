@@ -10,6 +10,7 @@ kotlin {
     // 与 ohd-platform 保持一致：只承诺 posix 平台（macOS / Linux 的 klib 里有 posix）。
     macosArm64()
     linuxX64()
+    mingwX64()
 
     sourceSets {
         val commonMain by getting {
@@ -30,7 +31,7 @@ kotlin {
                 implementation(libs.junit.jupiter)
             }
         }
-        // K/N 共用源集：macOS/Linux 都是 posix
+        // K/N 共用源集：macOS/Linux/Windows
         val nativeMain by creating {
             dependsOn(commonMain)
         }
@@ -40,6 +41,9 @@ kotlin {
         val linuxX64Main by getting {
             dependsOn(nativeMain)
         }
+        val mingwX64Main by getting {
+            dependsOn(nativeMain)
+        }
         val nativeTest by creating {
             dependsOn(commonTest)
         }
@@ -47,6 +51,9 @@ kotlin {
             dependsOn(nativeTest)
         }
         val linuxX64Test by getting {
+            dependsOn(nativeTest)
+        }
+        val mingwX64Test by getting {
             dependsOn(nativeTest)
         }
     }

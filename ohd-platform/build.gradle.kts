@@ -11,6 +11,7 @@ kotlin {
     // Windows 原生入口留待后用 windows klib 单独实现，在此之前 Windows 走 JVM 入口（行为不变）。
     macosArm64()
     linuxX64()
+    mingwX64()
 
     sourceSets {
         val commonMain by getting {

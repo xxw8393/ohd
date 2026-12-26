@@ -15,6 +15,9 @@
 设计文档：[`DESIGN.md`](DESIGN.md)（含能力清单、证据包规范、跨端细则、里程碑）。
 给 AI 承接用的精简上下文：[`LLM_CONTEXT.md`](LLM_CONTEXT.md)（新会话先读这份，按需再查 DESIGN）。
 
+> **OHOS 长连接加速（JVM + Native）**：高频 `dumpLayout` / `tap` / `swipe` / `key` 支持优先通过 `hdc fport` + `TcpSocket` 复用设备侧 `uitest` daemon 长连接（`OhosAgentTransport` / `UitestDaemonTransport`，默认按 `connectKey` 稳定映射到 `18000..27999` 避免多设备冲突），未连接或失败时自动回退到原生 `hdc` 子进程。真机基线对比可用 `bash tools/bench-hdc.sh [connect_key] [iterations]`。
+> **Windows Native（`v0.5.0`）**：已启用 `mingwX64()` 目标，可通过 `gradle :ohd-cli:linkReleaseExecutableMingwX64` 产出单文件 `ohd.exe`（Release 工作流同步打包 `ohd-windows-amd64-native.zip`）。
+
 ## 前置
 
 | 依赖 | 说明 |

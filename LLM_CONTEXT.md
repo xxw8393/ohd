@@ -148,3 +148,20 @@ grep -n "xxx" ohd-core/src/main/kotlin/ohd/core/caps/XxxCap.kt
 - **CLI**：`ohd path <hilog.txt> [--algo stack|first] [--map …] [--coords …] [--out …]`（DESIGN §81；算法在 `parsers/PathFromLog.kt`）。
 - **原型保留**：`tools/path_from_log.py` 与 `tools/samples/`（§79）仍可对拍；语义以 Kotlin 为准。
 - 局限不变：只有页面级事件，`--coords` 须手工补；依赖 Compose/ArkUI 日志格式。
+
+## 12. 鸿蒙常驻通道（`OhosAgentTransport` / `uitest` 长连接）
+
+为消除高频 `dumpLayout` / `tap` / `swipe` / `key` 每次冷启动 `hdc` 进程、设备端 `uitest` 进程与落盘 `file recv` 的开销，新增了可选常驻长连接层（**JVM + Native `macosArm64`/`linuxX64` 均支持**），失败或未连接时**自动回退**到原有 `hdc` 子进程路径：
+
+- **跨平台 Socket**：`ohd-platform` 新增 `expect/actual class TcpSocket`（`commonMain` / `jvmMain` 用 `java.net.Socket` / `nativeMain` 用 POSIX socket）。
+- **抽象与注册表**：`ohd-core/src/commonMain/kotlin/ohd/core/OhosAgentTransport.kt`（`OhosAgentTransport` + 按 `connectKey` 维护的线程安全 `OhosAgentTransports`）。
+- **默认后端**：`ohd-core/src/commonMain/kotlin/ohd/core/UitestDaemonTransport.kt`（经 `hdc fport tcp:18012 tcp:8012` 建立 4 字节大端长度头 + JSON 长连接；真机联调时可按系统 `uitest` 版本调整端口/封包）。
+- **接入点**：
+  - `DeviceOps.ensureOhosA11yClient` 在 `accessibility` 就绪后尝试 `UitestDaemonTransport.connectViaFport(hdc)`；
+  - `DeviceOps.captureLayout` 优先走长连接拿 JSON 并本地解析（跳过落盘与 `recv`）；
+  - `UiActions.perform` 对 OHOS 的 `TAP` / `SWIPE` / `KEY` 优先走长连接。
+- **测试与基准**：
+  - 宿主侧回环测试：`ohd-core/src/jvmTest/kotlin/ohd/core/UitestDaemonTransportLoopbackTest.kt`
+  - 真机基线脚本：`tools/bench-hdc.sh [connect_key] [iterations]`（输出冷 `hdc` 的 `avg / p50 / p95`）
+- **理论收益估算**：点击/滑动/按键 ~300–450 ms → ~10–30 ms（约 15–40×）；`dumpLayout` ~1.0–1.5 s → ~300–600 ms（约 2–3×）。
+

@@ -26,6 +26,15 @@ kotlin {
             }
         }
     }
+    mingwX64 {
+        binaries {
+            executable {
+                baseName = "ohd"
+                entryPoint = "ohd.cli.main"
+                freeCompilerArgs += listOf("-Xbinary=smallBinary=true")
+            }
+        }
+    }
 
     sourceSets {
         val commonMain by getting {
@@ -48,9 +57,11 @@ kotlin {
         val nativeMain by creating { dependsOn(commonMain) }
         val macosArm64Main by getting { dependsOn(nativeMain) }
         val linuxX64Main by getting { dependsOn(nativeMain) }
+        val mingwX64Main by getting { dependsOn(nativeMain) }
         val nativeTest by creating { dependsOn(commonTest) }
         val macosArm64Test by getting { dependsOn(nativeTest) }
         val linuxX64Test by getting { dependsOn(nativeTest) }
+        val mingwX64Test by getting { dependsOn(nativeTest) }
     }
 }
 

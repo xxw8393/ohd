@@ -10,6 +10,7 @@ kotlin {
     // 与 ohd-platform / ohd-image 保持一致：只承诺 posix 平台
     macosArm64()
     linuxX64()
+    mingwX64()
 
     sourceSets {
         val commonMain by getting {
@@ -43,6 +44,9 @@ kotlin {
         val linuxX64Main by getting {
             dependsOn(nativeMain)
         }
+        val mingwX64Main by getting {
+            dependsOn(nativeMain)
+        }
         val nativeTest by creating {
             dependsOn(commonTest)
         }
@@ -50,6 +54,9 @@ kotlin {
             dependsOn(nativeTest)
         }
         val linuxX64Test by getting {
+            dependsOn(nativeTest)
+        }
+        val mingwX64Test by getting {
             dependsOn(nativeTest)
         }
     }

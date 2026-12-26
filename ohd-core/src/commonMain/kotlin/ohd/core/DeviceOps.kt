@@ -99,6 +99,7 @@ object DeviceOps {
             hdc.shell("pidof uitest", 5_000).stdout.trim()
         }.getOrDefault("")
         return if (a11yPid.isNotBlank()) {
+            runCatching { UitestDaemonTransport.connectViaFport(hdc) }
             "ok accessibility=$a11yPid uitest=${uitestPid.ifBlank { "?" }}"
         } else {
             "fail: accessibility pid missing after ${waitMs}ms (uitest=${uitestPid.ifBlank { "none" }})"
@@ -162,6 +163,17 @@ object DeviceOps {
         ensureTmp(hdc)
         if (hdc.kind == DeviceKind.ANDROID) return captureLayoutAndroid(hdc, session)
         if (hdc.kind == DeviceKind.IOS || hdc.kind == DeviceKind.IOS_DEVICE) return captureLayoutIos(hdc)
+        // 优先走设备侧常驻长连接（跳过本地 hdc 冷启动、uitest 进程启停与落盘 recv）
+        OhosAgentTransports.get(hdc)?.dumpLayout(bundle = bundle)?.takeIf { it.isNotBlank() }?.let { raw ->
+            val local = session?.nextPath("layout", "json")
+                ?: fs.createTempFile("ohd-layout-", ".json")
+            fs.writeString(local, raw)
+            val nodes = runCatching { LayoutParser.parseFile(local) }.getOrNull()
+            if (nodes != null && nodes.isNotEmpty() && !isEmptyForegroundProbe(nodes)) {
+                session?.register(local, "layout")
+                return LayoutCapture(nodes, local)
+            }
+        }
         // 无障碍进程起来后不会自行退出，故按设备记住"已确认过"，避免每次 dump 前
         // 多付一次 pidof（实测 0.13s，占单次 dump 的 9%）。
         // 只有在确认尚未完成时才查；dump 失败再回头重查一次兜底（进程可能被杀）。

@@ -1,3 +1,26 @@
+# Release Notes — ohd v0.5.0
+
+> 发布日期：2026-12-26 · 相对 `v0.4.0`
+
+---
+
+### 概要
+
+- **新增鸿蒙常驻通道（`OhosAgentTransport` / `UitestDaemonTransport`）**：
+  - `ohd-platform` 新增跨平台阻塞 `TcpSocket`（`jvmMain` 基于 `java.net.Socket`，`nativeMain` 基于 POSIX socket，兼容 macOS arm64 与 Linux x64；`mingwX64Main` 基于 Winsock2）。
+  - `ohd-core` 新增 `OhosAgentTransport` 接口与线程安全注册表 `OhosAgentTransports`，以及基于 `hdc fport` 的默认长连接实现 `UitestDaemonTransport`（4 字节大端长度头 + JSON，默认按 `connectKey` 稳定映射到 `18000..27999` 避免多设备端口冲突）。
+  - `DeviceOps.ensureOhosA11yClient` 在无障碍服务就绪后自动尝试建立长连接；`DeviceOps.captureLayout`（`dumpLayout`）与 `UiActions.perform`（`TAP` / `SWIPE` / `KEY`）优先走长连接，失败或未连接时自动回退现有 `hdc` 子进程路径。
+- **Windows Native 单文件 `ohd.exe`（`mingwX64`）与 CI 发布矩阵**：
+  - 4 个模块启用 `mingwX64()` target，`ohd-platform/src/mingwX64Main/` 补齐 Win32 / Winsock2 实现（`PlatformFs`、`Env`、`Mutex`、`RuntimeInfo`、`TcpSocket`、`Fs`、`Process`）。
+  - 已在 Linux 上通过 `:ohd-cli:linkReleaseExecutableMingwX64` 交叉编译产出 `ohd.exe`，同时 JVM 与 Native `linuxX64` 单测全部通过。
+  - `.github/workflows/release.yml` 增加 Windows Native 单文件 `ohd.exe` 打包步骤（`ohd-windows-amd64-native.zip`）。
+- **测试与基准工具**：
+  - 新增跨平台单测 `OhosAgentTransportsTest`（JVM + Native 均可运行）。
+  - 新增宿主侧回环测试 `UitestDaemonTransportTest` / `UitestDaemonTransportLoopbackTest`。
+  - 新增真机基线 A/B 脚本 `tools/bench-hdc.sh`，输出冷 `hdc` 的 `avg / p50 / p95` 延迟。
+
+---
+
 # Release Notes — ohd v0.4.0
 
 > 发布日期：2026-12-25 · 相对 `v0.3.1`

@@ -66,6 +66,17 @@ jobs:
           if errorlevel 1 exit /b 1
           dir dist
 
+      - name: Package (Windows, native)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          gradle :ohd-cli:linkReleaseExecutableMingwX64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = "ohd-cli\build\bin\mingwX64\releaseExecutable\ohd.exe"
+          if (Test-Path $exe) {
+            Compress-Archive -Path $exe -DestinationPath "dist\ohd-windows-amd64-native.zip" -Force
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
