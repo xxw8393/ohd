@@ -166,6 +166,8 @@ class StackPartTest {
     }
 }
 
+// 靠 `#!/bin/sh` 假 readelf / addr2line + 执行位驱动真实调用链，Windows 无对应语义，跳过。
+@org.junit.jupiter.api.condition.DisabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
 class SymbolizerBatchTest {
 
     private fun script(dir: java.nio.file.Path, name: String, body: String): OhdPath {
