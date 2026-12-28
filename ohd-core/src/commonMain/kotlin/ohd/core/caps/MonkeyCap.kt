@@ -21,6 +21,7 @@ import ohd.core.ProcessTrees
 import ohd.core.RunContext
 import ohd.core.Session
 import ohd.core.actions.LayoutCache
+import ohd.core.analysis.CrashIndex
 import ohd.core.actions.LibknBackup
 import ohd.core.actions.MonkeyMapGuide
 import ohd.core.actions.UiActions
@@ -93,7 +94,7 @@ class MonkeyCap : Capability {
                     else Hdcs.sh(session, hdc, "logcat -b crash -d -t 500", 60_000)
             if (r.ok && r.stdout.isNotBlank()) {
                 session?.let { sx ->
-                    val p = sx.nextPath("faultlog", "txt")
+                    val p = sx.nextPath(CrashIndex.faultlogStem(c.raw), "txt")
                     Session.writeText(p, r.stdout)
                     sx.register(p, "faultlog")
                     fault = p.toAbsolutePath().toString()

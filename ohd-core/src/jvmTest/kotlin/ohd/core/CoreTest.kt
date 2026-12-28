@@ -39,39 +39,38 @@ class HdcArgvTest {
 class SessionTest {
 
     @Test
-    fun evidenceRootIsVisibleAndNamed() {
-        val cwd = OhdPath.of("/tmp/proj")
-        val root = Session.defaultRoot(cwd)
-        assertEquals(OhdPath.of("/tmp/proj/ohd-evidence/device"), root)
+    fun evidenceRootIsGlobalAndConfigurable() {
+        // gradle 给单测设了 OHD_EVIDENCE_ROOT（落在 build/ 下），这里验证的正是「配置优先」
+        val configured = System.getenv(Session.ROOT_KEY)
+        if (configured != null) assertEquals(OhdPath.of(configured).toAbsolutePath().normalize(), Session.evidenceRoot())
+        assertEquals(Session.evidenceRoot().resolve("device"), Session.defaultRoot())
+        assertEquals(OhdPath.of("/tmp/proj/ohd-evidence"), Session.legacyRoot(OhdPath.of("/tmp/proj")))
+        val root = Session.defaultRoot()
         assertTrue(
-            root.toString().split('/', '\\').filter { it.isNotEmpty() }.none { it.startsWith(".") },
+            root.toString().split('/', '\\').filter { it.isNotEmpty() }.takeLast(2).none { it.startsWith(".") },
             "证据目录不应隐藏：$root",
         )
     }
 
     @Test
     fun recordScriptNamesDeviceAndDoesNotCollide() {
-        val cwd = fs.createTempDirectory("ohd-rec")
+        val root = fs.createTempDirectory("ohd-rec")
+        Session.overrideRoot = root
         try {
             // 固定 epoch 让断言可复现；但 recordScript 用的是**本地时区**格式化，
             // 期望值必须按同一语义推导，写死 20261019-153300 只在 +08:00 机器上成立。
             val ts = 1_792_395_180_000L
             val stamp = ohd.platform.TimeFmt.format(ts, "yyyyMMdd-HHmmss")
-            val p = Session.recordScript("63R0226113004249", cwd, ts)
-            assertEquals(
-                cwd.resolve("ohd-evidence/record/record-63R0226113004249-$stamp.ohd"),
-                p,
-            )
+            val p = Session.recordScript("63R0226113004249", ts)
+            assertEquals(root.resolve("record/record-63R0226113004249-$stamp.ohd"), p)
             p.parent?.let { fs.createDirectories(it) }
             fs.writeString(p, "x")
-            val q = Session.recordScript("63R0226113004249", cwd, ts)
-            assertEquals(
-                cwd.resolve("ohd-evidence/record/record-63R0226113004249-$stamp-2.ohd"),
-                q,
-            )
-            assertTrue(Session.recordScript("a/b:c", cwd, ts).fileName?.toString().orEmpty().startsWith("record-a_b_c-"))
+            val q = Session.recordScript("63R0226113004249", ts)
+            assertEquals(root.resolve("record/record-63R0226113004249-$stamp-2.ohd"), q)
+            assertTrue(Session.recordScript("a/b:c", ts).fileName?.toString().orEmpty().startsWith("record-a_b_c-"))
         } finally {
-            fs.deleteRecursively(cwd)
+            Session.overrideRoot = null
+            fs.deleteRecursively(root)
         }
     }
 

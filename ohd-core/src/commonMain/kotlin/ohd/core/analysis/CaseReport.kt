@@ -106,6 +106,30 @@ object CaseReport {
         }
         sb.appendLine()
 
+        if (f.extReports.isNotEmpty()) {
+            sb.appendLine("## 扩展报告")
+            sb.appendLine()
+            f.extReports.forEach { sb.appendLine("- `$it`") }
+            sb.appendLine()
+        }
+
+        if (f.crashes.isNotEmpty()) {
+            sb.appendLine("## 本包全部崩溃（去重后 ${f.crashes.size} 条）")
+            sb.appendLine()
+            sb.appendLine("| | 时间 | 类型 | 原因 | 符号化 | 文件 |")
+            sb.appendLine("|---|---|---|---|---|---|")
+            f.crashes.forEach { e ->
+                val files = listOfNotNull(e.raw, e.symbolized).joinToString("<br>") { "`$it`" }.ifEmpty { "-" }
+                sb.appendLine(
+                    "| ${if (e.key == f.mainCrash) "**主**" else ""} | ${CrashIndex.showTime(e.time)} | ${e.kind} | " +
+                        "${e.reason.ifEmpty { "-" }.replace("|", "\\|")} | ${if (e.symbols == null) "-" else "${e.resolved}/${e.processed}"} | $files |",
+                )
+            }
+            sb.appendLine()
+            sb.appendLine("_上方摘要与调用栈取自主崩溃（按 cppcrash > jscrash > appfreeze、再按时间选）；其余崩溃看对应 `.symbolized.txt`。_")
+            sb.appendLine()
+        }
+
         val m = f.metrics
         if (m != null) {
             sb.appendLine("## 指标")

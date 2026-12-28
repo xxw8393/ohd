@@ -50,6 +50,17 @@ class DetachedTest {
     }
 
     @Test
+    fun exitedStreamingChildIsNotAliveAndReportsCode() {
+        val p = spawnStreaming(TestCommand.exitWith(3), onLine = {})
+        val pid = p.pid ?: error("启动失败：${p.spawnError}")
+        // 子进程退出后不回收就是僵尸：等它的循环必须能结束
+        val deadline = System.currentTimeMillis() + 20_000
+        while (isProcessAlive(pid) && System.currentTimeMillis() < deadline) Env.sleepMillis(20)
+        assertTrue(!isProcessAlive(pid), "已退出的子进程不应再算活着")
+        assertEquals(3, exitCodeOf(pid))
+    }
+
+    @Test
     fun rejectedOnEmptyCommand() {
         val p = spawnDetached(emptyList())
         assertTrue(!p.ok, "空命令应被拒")

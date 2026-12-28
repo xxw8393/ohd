@@ -110,6 +110,7 @@ internal object UsageDocs {
         "hap" to "从 hap 里取 so（<app.hap>），省得手撕包",
         "no-auto-so" to "不使用自动查到的 so，只用 --so-dir 指定的",
         "allow-mismatch" to "buildId 不匹配时仍输出符号（结果可能错位，仅救急）",
+        "kind" to "故障类型（<crash,freeze,other>，逗号分隔）：crash=cppcrash/jscrash，freeze=appfreeze/sysfreeze，其余 other",
         "list" to "列出而不是解析（如列故障文件）",
         "details" to "输出解析后的 detail 字段（reason/栈摘要）",
         "steps" to "复现步骤文件（<file>），缺省从证据包读",

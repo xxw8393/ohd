@@ -59,6 +59,11 @@ internal object TestCommand {
         if (windows) probe("blank")
         else listOf("/bin/sh", "-c", "printf 'a\\n\\n\\nb\\n'")
 
+    /** 立即以 [code] 退出：验等待能结束、退出码能取回。 */
+    fun exitWith(code: Int): List<String> =
+        if (windows) probe("exit", "$code")
+        else listOf("/bin/sh", "-c", "exit $code")
+
     /** 一个**确定不存在**的二进制路径：验 exec 失败必须报错，不能给假 pid。 */
     fun missingBinary(): String =
         if (windows) "C:\\nonexistent\\definitely-not-here-ohd-test.exe"
@@ -115,6 +120,8 @@ internal object TestCommand {
                     System.err.flush();
                 } else if ("blank".equals(mode)) {
                     out.print("a\n\n\nb\n");
+                } else if ("exit".equals(mode)) {
+                    System.exit(Integer.parseInt(a[1]));
                 }
                 out.flush();
             }

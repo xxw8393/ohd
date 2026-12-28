@@ -11,6 +11,7 @@ import ohd.core.Capability
 import ohd.core.ExitCode
 import ohd.core.RunContext
 import ohd.core.analysis.CaseFacts
+import ohd.core.analysis.CrashIndex
 import ohd.platform.Env
 import ohd.platform.fmt
 
@@ -63,6 +64,23 @@ class AnalyzeCap : Capability {
                         put("fingerprint", c.fingerprint)
                         put("jsStackDepth", c.jsStack.size)
                         put("threadHeaders", buildJsonArray { c.threadHeaders.forEach { add(JsonPrimitive(it)) } })
+                    }
+                })
+                put("crashes", buildJsonArray {
+                    f.crashes.forEach { e ->
+                        add(buildJsonObject {
+                            put("key", e.key)
+                            put("main", e.key == f.mainCrash)
+                            put("kind", e.kind)
+                            put("time", e.time)
+                            put("reason", e.reason)
+                            put("module", e.module)
+                            put("raw", e.raw ?: "")
+                            put("symbols", e.symbols ?: "")
+                            put("symbolized", e.symbolized ?: "")
+                            put("resolved", e.resolved)
+                            put("processed", e.processed)
+                        })
                     }
                 })
                 put("stack", buildJsonArray {
@@ -152,6 +170,22 @@ class AnalyzeCap : Capability {
                     "JS 栈" to if (c.jsStack.isEmpty()) "无" else "${c.jsStack.size} 层",
                     "主线程" to (c.threadHeaders.firstOrNull() ?: "-"),
                 ),
+            )
+        }
+        if (f.crashes.size > 1) {
+            println()
+            ctx.out.table(
+                listOf("", "时间", "类型", "原因", "符号化", "故障名"),
+                f.crashes.map { e ->
+                    listOf(
+                        if (e.key == f.mainCrash) "主" else "",
+                        CrashIndex.showTime(e.time),
+                        e.kind,
+                        trunc(e.reason.ifEmpty { "-" }, 36),
+                        if (e.symbols == null) "-" else "${e.resolved}/${e.processed}",
+                        e.key,
+                    )
+                },
             )
         }
         println()

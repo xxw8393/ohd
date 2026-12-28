@@ -73,8 +73,15 @@ Use the JVM build if you need those three.
 
 ## Per-run evidence
 
-Each operation writes to `ohd-evidence/device/<timestamp>-<capability>/` (with `manifest.json`).
-Bundled evidence packs go to `ohd-evidence/cases/`. Relocate with `--session-root`.
+All evidence lives under one **evidence root**, independent of the working directory: `~/ohd-evidence` by default,
+changeable with `ohd config set OHD_EVIDENCE_ROOT <dir>` (or the env var of the same name).
+Each operation writes a session to `<root>/device/<timestamp>-<capability>/` (with `manifest.json`);
+`ohd bundle` writes evidence packs to `<root>/cases/`. Use `--session-root` to redirect a single command.
+Sessions left under a working directory's `./ohd-evidence/device/` by older versions are not migrated;
+running `ohd bundle` from that directory still picks them up.
+
+Extensions declare their artifacts in header comments (`# @ohd-collect <log|metrics|crash|frames|report|other> <glob>...`,
+`# @ohd-ignore <glob>...`) so `bundle` knows what each file is; check with `ohd ext check <name> [dir]`.
 
 ## Capabilities
 
@@ -82,7 +89,7 @@ Bundled evidence packs go to `ohd-evidence/cases/`. Relocate with `--session-roo
 |---|---|
 | Environment | `doctor` (hdc/device/uitest/faultlog/llvm/disk), `selftest` (offline self-check), `env-dump` (device fingerprint) |
 | Observation | `tree` (node tree + centres), `shot` (screenshot + grid/cross/node boxes), `video` (record: mp4 on Android/iOS simulators, gif composited from frames on OHOS), `mem` (Pss/GL/Graph breakdown), `cpu` (usage/processes/per-core frequency), `log` (start/stop/snap/count/save), `watch` (CSV + slope/step/plateau), `dmabuf` (DMA snapshots and deltas) |
-| Actions | `tap` (tap/double-tap/long-press), `input` (text/swipe/drag/key), `replay` (replay .ohd scripts), `record` (record to `ohd-evidence/record/record-<device>-<time>.ohd`, with a cold-start entry before replay) |
+| Actions | `tap` (tap/double-tap/long-press), `input` (text/swipe/drag/key), `replay` (replay .ohd scripts), `record` (record to `<root>/record/record-<device>-<time>.ohd`, with a cold-start entry before replay) |
 | Diff & crash | `diff` (screenshot diff + heat map), `crash` (fault list/parsing), `sym` (llvm-addr2line + buildId check) |
 | Benefit verification | `install` (overwrite install), `ab` (A/B comparison) |
 | Extensions | `ext` (list/manage script extensions; `ohd <cmd>` resolves `.ohd/extensions/<cmd>.{sh,py,java,bat}`, see below) |
@@ -215,7 +222,8 @@ ohd path <hilog.txt> --bundle com.example.app --out replay.ohd   # hilog page ev
 ohd crash                             # fault list
 ohd crash --latest --details          # newest entry: raw text + parsed
 ohd summary                           # one table across sessions (which round crashed, memory trend, evidence completeness)
-ohd bundle --redact --report --zip    # merge last 2h + defect report + zip (exit 4 on missing pieces)
+ohd bundle --redact --report --zip    # sessions active in the last 2h + defect report + zip (exit 4 on missing pieces)
+ohd bundle --device <sn> --report     # only that device; fills the fingerprint from the live device if a killed run never wrote it
 ohd analyze                           # offline completeness check of an evidence pack (no device)
 ohd triage <automation-captures/YYYYMMDD-...>              # REPORT -> investigation tracks
 ohd triage CAPTURE --reverify --bundle com.tencent.compose   # short-run re-verification per track
@@ -223,6 +231,12 @@ ohd ab --a before.hap --b after.hap --bundle com.tencent.compose --soak 2m
 ohd diff --baseline a.png --current b.png
 ohd repro                             # replay the evidence pack's steps to see if it crashes again
 ```
+
+`bundle` gives the same result from any directory: it scans `<root>/device/` and writes to `<root>/cases/`
+(`--out` overrides). The window is based on each session's **last write**, so a 3h monkey that just finished
+is included; sessions still running or killed (manifest stuck at `status: running`) have their artifacts
+inferred from file names. Extension sessions are collected into `ext/<session>/` according to the
+extension's artifact declaration.
 
 `path` only consumes hilog; lines without coordinates are left as `# TODO` and can be filled via
 `--coords <file>` (`from->to = tap x y`).
@@ -251,7 +265,26 @@ ohd sym --crash faultlog.txt --so-dir /path/debugShared --no-auto-so
 
 # Emergency: symbolicate despite a buildId mismatch (results may be misaligned)
 ohd sym --crash faultlog.txt --so-dir /path/libs --allow-mismatch
+
+# Human-readable text goes to the session as NNN-symbolized-<fault name>.txt by default; or pick a path
+ohd sym --crash faultlog.txt --out faultlog.symbolized.txt
+
+# Batch: pull from the device concurrently and symbolicate each
+# (--kind: crash=cppcrash/jscrash, freeze=appfreeze/sysfreeze, everything else other)
+ohd sym all                                   # everything on the device
+ohd sym all --since 2h --kind crash           # crashes from the last 2 hours (`all` optional with --since)
+ohd sym --since "2026-12-28 09:30" --kind freeze --out ./syms   # absolute time is device-local
+ohd sym latest --kind freeze                  # newest freeze
 ```
+
+The readable text keeps the header plus the crashing thread's stack (main thread for freezes) and inserts
+`-> function at file:line` under each native frame (system-library frames without a local so stay bare).
+The raw log is saved as `NNN-faultlog-<fault name>.txt`; all three files share the device's fault name
+(e.g. `cppcrash-com.x-20020249-20261226095422`). `ohd bundle` deduplicates every crash/freeze in its window by
+fault name into a flat `crash/` (`<fault name>.log` / `.symbols.json` / `.symbolized.txt`) plus
+`crash/index.json`, which marks the main crash (cppcrash > jscrash > appfreeze, newest within a kind);
+report/analyze summarize the main crash and list all of them. In batch mode `--all` still means "all devices";
+use the positional `all` for "every fault".
 
 Requires `llvm-addr2line`: `ohd doctor` checks for it; override with `--llvm` or
 `ohd config set OHD_LLVM_ADDR2LINE`.

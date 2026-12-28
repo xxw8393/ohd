@@ -65,4 +65,12 @@ kotlin {
 tasks.withType<Test> {
     useJUnitPlatform()
     testLogging { events("failed") }
+    // 单测产物不能落进用户的证据根；也不读用户 config（其中可能设了 OHD_EVIDENCE_ROOT）
+    environment("OHD_EVIDENCE_ROOT", layout.buildDirectory.dir("tmp/test-evidence").get().asFile.absolutePath)
+    environment("OHD_CONFIG", layout.buildDirectory.file("tmp/test-config.json").get().asFile.absolutePath)
+}
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest> {
+    // 单测产物不能落进用户的证据根；也不读用户 config（其中可能设了 OHD_EVIDENCE_ROOT）
+    environment("OHD_EVIDENCE_ROOT", layout.buildDirectory.dir("tmp/test-evidence").get().asFile.absolutePath)
+    environment("OHD_CONFIG", layout.buildDirectory.file("tmp/test-config.json").get().asFile.absolutePath)
 }

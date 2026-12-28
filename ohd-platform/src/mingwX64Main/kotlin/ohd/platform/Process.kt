@@ -69,6 +69,8 @@ actual fun spawnStreaming(
     return DetachedProcess(null, outcome.spawnError)
 }
 
+actual fun exitCodeOf(pid: Long): Int? = null
+
 actual fun isProcessAlive(pid: Long): Boolean {
     if (pid <= 0L) return false
     val out = runProcess(ProcSpec(listOf("tasklist", "/FI", "PID eq $pid", "/NH"), timeoutMillis = 5_000))

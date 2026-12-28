@@ -67,7 +67,7 @@ class EnvDumpCap : Capability {
 
         var artifact: String? = null
         if (ctx.archive) {
-            val session = Session.create("env-dump", ctx.sessionRoot, ctx.cwd)
+            val session = Session.create("env-dump", ctx.sessionRoot)
             val path = session.nextPath("device", "json")
             Session.writeText(path, Session.MANIFEST_JSON.encodeToString(JsonElement.serializer(), data))
             session.register(path, "device")

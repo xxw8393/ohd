@@ -27,7 +27,7 @@ cd /Users/xuxingwang/KMP/ohd
 ./dist/ohd --help               # 能力清单
 ```
 
-产物目录：`<cwd>/ohd-evidence/device/<时间戳>-<能力>/`，每次会话一个，内含 `manifest.json`。证据包在 `ohd-evidence/cases/`。
+产物目录：证据根（默认 `~/ohd-evidence`，`OHD_EVIDENCE_ROOT` 可配，不随 cwd 变）下的 `device/<时间戳>-<能力>/`，每次会话一个，内含 `manifest.json`。证据包在 `<证据根>/cases/`。扩展用头部注释 `@ohd-collect <类别> <glob>` / `@ohd-ignore` 声明产物，`ohd ext check` 校验。
 
 ## 3. 目录与关键文件
 

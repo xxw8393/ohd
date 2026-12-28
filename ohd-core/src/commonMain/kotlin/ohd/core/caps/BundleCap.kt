@@ -1,6 +1,7 @@
 package ohd.core.caps
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,15 +14,20 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import ohd.core.Capability
 import ohd.core.ExitCode
+import ohd.core.Hdcs
 import ohd.core.JsonOut
 import ohd.core.OhdError
 import ohd.core.Platform
 import ohd.core.RunContext
+import ohd.core.Self
 import ohd.core.Session
 import ohd.core.TOOL_VERSION
+import ohd.core.ext.ExtArtifacts
 import ohd.core.actions.UiActions
 import ohd.core.analysis.CaseFacts
 import ohd.core.analysis.CaseReport
+import ohd.core.analysis.CrashIndex
+import ohd.core.parsers.CrashParser
 import ohd.image.GifWriter
 import ohd.platform.fs
 import ohd.platform.OhdPath
@@ -43,10 +49,12 @@ class BundleCap : Capability {
     override val name = "bundle"
     override val summary = "会话产物 → ohd-case/1 证据包（含 COMPLETENESS.json 与禁止结论清单）"
     override val usage =
-        "ohd bundle [--since <30m|2h|0|datetime>] [--latest-only] [--session <dir,a,b>] " +
+        "ohd bundle [--since <30m|2h|0|datetime>] [--latest-only] [--session <dir,a,b>] [--device <sn>] " +
             "[--out <dir>] [--name <名字>] [--redact] [--report] [--zip] [--json]\n" +
-            "  默认 --since $DEFAULT_SINCE（合并近窗）；--latest-only 只打最新一个；" +
-            "交研发推荐：--redact --report --zip"
+            "  默认收证据根（OHD_EVIDENCE_ROOT，默认 ~/ohd-evidence）里「近 $DEFAULT_SINCE 内有过活动」的会话，" +
+            "长跑只要还在跑或刚结束就算；包写到 <证据根>/cases/；\n" +
+            "  --device 只收该设备；--latest-only 只打最新一个；" +
+            "扩展产物按其 @ohd-collect 声明归类（ohd ext check）；交研发推荐：--redact --report --zip"
     override val example = "ohd bundle --redact --report --zip --latest-only"
     override val accepts: Set<String> = setOf(
         "name", "out", "redact", "session", "since", "report", "zip", "latest-only",
@@ -76,16 +84,30 @@ class BundleCap : Capability {
         }
         sessionDirs.forEach { d ->
             if (!fs.isDirectory(d)) throw OhdError(ExitCode.USAGE, "会话目录不存在：$d")
-            if (!fs.isRegularFile(d.resolve("manifest.json"))) {
-                throw OhdError(ExitCode.USAGE, "会话缺 manifest.json：$d", "该目录不是 ohd 会话产物（或由旧版本产生）")
-            }
         }
 
         val manifests = sessionDirs.map { d ->
-            val m = runCatching {
-                JsonOut.encode.parseToJsonElement(fs.readString(d.resolve("manifest.json"))).jsonObject
-            }.getOrElse { throw OhdError(ExitCode.USAGE, "manifest.json 解析失败（$d）：${it.message}") }
+            val mf = d.resolve("manifest.json")
+            // 没有 manifest 的目录（如直接点名 scene_capture 的输出目录）按扩展产物整目录收
+            val m = if (!fs.isRegularFile(mf)) {
+                ctx.out.info("$d 不是 ohd 会话（无 manifest.json），按外部产物整目录收进 ext/")
+                buildJsonObject { put("capability", "external"); put("extension", d.fileName?.toString() ?: "external") }
+            } else {
+                runCatching { JsonOut.encode.parseToJsonElement(fs.readString(mf)).jsonObject }
+                    .getOrElse { throw OhdError(ExitCode.USAGE, "manifest.json 解析失败（$d）：${it.message}") }
+            }
             d to m
+        }
+        val legacy = sessionDirs.filter { it.toAbsolutePath().normalize().parent != Session.defaultRoot().toAbsolutePath().normalize() }
+        if (legacy.isNotEmpty() && ctx.options.str("session") == null) {
+            ctx.out.info("含 ${legacy.size} 个旧位置的会话（${legacy.mapNotNull { it.parent }.distinct().joinToString("、")}）；新会话统一在 ${Session.defaultRoot()}")
+        }
+        manifests.filter { (_, m) -> m["extension"] != null && !ExtArtifacts.specOf(m).declared }.forEach { (d, m) ->
+            val name = m["extension"]?.jsonPrimitive?.contentOrNull ?: d.fileName.toString()
+            ctx.out.note(
+                "EXT_UNDECLARED", "warn",
+                "扩展 $name 未声明产物（@ohd-collect），文件原样收进 ext/、不计入完备性；写法见 ohd ext check $name",
+            )
         }
 
         val artifacts = manifests.flatMap { (d, m) -> readArtifacts(m, d) }.distinctBy { it.file }
@@ -93,20 +115,22 @@ class BundleCap : Capability {
             throw OhdError(ExitCode.ASSERT_FAILED, "会话里没有任何产物，无法组包", "该会话只记录了命令，没有落盘证据")
         }
 
-        val capability = manifests.firstNotNullOfOrNull { it.second["capability"]?.jsonPrimitive?.contentOrNull } ?: "session"
+        // 取非扩展会话的能力名做包名；全是扩展时才用扩展名
+        val capability = manifests.filter { it.second["extension"] == null }
+            .firstNotNullOfOrNull { it.second["capability"]?.jsonPrimitive?.contentOrNull }
+            ?: manifests.firstNotNullOfOrNull { it.second["capability"]?.jsonPrimitive?.contentOrNull } ?: "session"
         val device = manifests.firstNotNullOfOrNull { it.second["device"]?.let { el -> runCatching { el.jsonObject }.getOrNull() } }
-        // 主崩溃按严重度挑，不能取「第一个 faultlog」：
-        // sym 从设备拉崩溃时会顺带注册一份 faultlog，按时间倒序它就排在 crash 会话前面，
-        // 结果符号化的是这次的 cppcrash、主崩溃却是另一份 appfreeze，触发 SYMBOLS_MISMATCH。
-        val crashKind = artifacts
-            .filter { it.kind == "faultlog" }
-            .map { it to detectCrashKind(it.file) }
-            .maxByOrNull { (_, k) -> crashSeverity(k) }?.second
+            ?: liveDevice(ctx)
+        // 主崩溃按严重度、再按时间挑；它的符号结果按故障名配对，不会拿别的崩溃来套
+        val crashGroups = groupCrashes(artifacts.filter { bucketOf(it.kind) == "crash" })
+        val mainCrash = crashGroups.filter { it.raw != null }
+            .maxWithOrNull(compareBy<CrashGroup> { crashSeverity(it.kind) }.thenBy { CrashIndex.stampOf(it.key) })
+        val crashKind = mainCrash?.kind
 
         val stamp = TimeFmt.format(ohd.platform.Env.nowMillis(), TS)
         val bundleName = ctx.options.str("name")
             ?: "case-$stamp-$capability" + (crashKind?.let { "-$it" } ?: "")
-        val outRoot = ctx.options.str("out")?.let { OhdPath.of(it) } ?: defaultCaseRoot(ctx.cwd)
+        val outRoot = ctx.options.str("out")?.let { OhdPath.of(it) } ?: Session.evidenceRoot().resolve("cases")
         val pkg = outRoot.resolve(sanitize(bundleName))
         val redact = ctx.options.bool("redact")
         val wantReport = ctx.options.bool("report")
@@ -159,18 +183,22 @@ class BundleCap : Capability {
             }
         }
 
-        // 与主崩溃同一套严重度规则，否则会出现「符号化的是 cppcrash、包里装的是 appfreeze」，
-        // 触发 SYMBOLS_MISMATCH 把符号结果整片降级。
-        buckets["crash"]
-            ?.filter { it.kind == "faultlog" }
-            ?.map { it to detectCrashKind(it.file) }
-            ?.maxByOrNull { (_, k) -> crashSeverity(k) }
-            ?.first
-            ?.let { copyTo("crash/raw.log", it.file) }
-        buckets["crash"]?.firstOrNull { it.kind == "symbols" }?.let { copyTo("crash/symbols.json", it.file) }
+        // ---- 崩溃：按设备故障名去重、全量收集，三份文件共用故障名前缀平铺在 crash/ ----
+        crashGroups.forEach { g ->
+            g.raw?.let { copyTo("crash/${g.fileKey}.log", it.file) }
+            g.symbols?.let { copyTo("crash/${g.fileKey}.symbols.json", it.file) }
+            g.symbolized?.let { copyTo("crash/${g.fileKey}.symbolized.txt", it.file) }
+        }
+        if (crashGroups.isNotEmpty()) {
+            val entries = crashGroups.map { it.toEntry() }
+            val idx = pkg.resolve(CrashIndex.FILE)
+            Session.writeText(idx, JsonOut.encode.encodeToString(JsonElement.serializer(), CrashIndex.toJson(entries, mainCrash?.key)))
+            placed.add(Triple(CrashIndex.FILE, idx, "crash-index"))
+            if (crashGroups.size > 1) ctx.out.info("崩溃：去重后 ${crashGroups.size} 条全量收集，主崩溃 ${mainCrash?.key ?: "-"}")
+        }
         // 符号帧数过少：3 帧和 40 帧的包在 COMPLETENESS 里都显示「符号化结果 OK」，
         // 但排障可用性差很远。这里只警告不改判定——帧数少不等于数据错。
-        buckets["crash"]?.firstOrNull { it.kind == "symbols" }?.let { f ->
+        mainCrash?.symbols?.let { f ->
             val frames = runCatching {
                 Json.parseToJsonElement(fs.readString(f.file)).jsonObject["frames"]?.jsonArray?.size ?: 0
             }.getOrDefault(0)
@@ -183,7 +211,10 @@ class BundleCap : Capability {
         }
 
         buckets["logs"]?.firstOrNull { it.kind == "hilog" }?.let { copyTo("logs/app.log", it.file) }
-        buckets["metrics"]?.firstOrNull { it.kind == "watch-csv" }?.let { copyTo("metrics/sample.csv", it.file) }
+        // monitor 的 csv 与 watch 同列名（time/pss_kb/cpu_percent），没有 watch 时用它
+        (buckets["metrics"]?.firstOrNull { it.kind == "watch-csv" } ?: buckets["metrics"]?.firstOrNull { it.kind == "monitor-csv" })
+            ?.let { copyTo("metrics/sample.csv", it.file) }
+        buckets["ext"]?.forEach { a -> copyTo(a.rel ?: "ext/${a.file.fileName}", a.file, a.kind) }
         buckets["metrics"]?.firstOrNull { it.kind == "mem-raw" }?.let { copyTo("metrics/mem-raw.txt", it.file) }
         buckets["layout"]?.forEachIndexed { i, a -> copyTo(fmt("layout/%03d-layout.json", i + 1), a.file) }
         buckets["misc"]?.forEach { copyTo("misc/${it.file.fileName}", it.file) }
@@ -234,10 +265,15 @@ class BundleCap : Capability {
         }
 
         // ---- 一致性：符号结果必须来自本包的崩溃原文 ----
-        var symbolsOk = buckets["crash"]?.any { it.kind == "symbols" } == true
-        var symbolsDegraded: String? = null
-        val faultArt = buckets["crash"]?.firstOrNull { it.kind == "faultlog" }
-        val symArt = buckets["crash"]?.firstOrNull { it.kind == "symbols" }
+        // 已按故障名配对，这里仍按 reason/module 复核一遍，兜住老产物从正文拼名拼错的情况
+        val faultArt = mainCrash?.raw
+        val symArt = mainCrash?.symbols
+        var symbolsOk = symArt != null
+        var symbolsDegraded: String? = if (mainCrash != null && symArt == null && crashGroups.any { it.symbols != null }) {
+            "主崩溃 ${mainCrash.key} 没有符号结果（其它崩溃的不能代替），用 ohd sym ${mainCrash.key} 补"
+        } else {
+            null
+        }
         if (symbolsOk && faultArt != null && symArt != null) {
             val symJson = runCatching {
                 JsonOut.encode.parseToJsonElement(fs.readString(symArt.file)).jsonObject
@@ -287,13 +323,15 @@ class BundleCap : Capability {
         val status = linkedMapOf<String, JsonObject>()
         val forbidden = mutableListOf<String>()
         required.forEach { r ->
+            // 扩展按 @ohd-collect 声明的 log/metrics/frames 同样算数
+            fun extHas(category: String) = buckets["ext"].orEmpty().any { it.kind == ExtArtifacts.kindFor(category) }
             val ok = when (r.key) {
                 "env" -> envOk
-                "frames" -> !buckets["frames"].isNullOrEmpty()
-                "logs" -> !buckets["logs"].isNullOrEmpty()
-                "crash" -> !buckets["crash"].isNullOrEmpty()
+                "frames" -> !buckets["frames"].isNullOrEmpty() || extHas("frames")
+                "logs" -> !buckets["logs"].isNullOrEmpty() || extHas("log")
+                "crash" -> crashGroups.any { it.raw != null }
                 "symbols" -> symbolsOk
-                "metrics" -> !buckets["metrics"].isNullOrEmpty()
+                "metrics" -> !buckets["metrics"].isNullOrEmpty() || extHas("metrics")
                 "repro" -> reproOk
                 else -> false
             }
@@ -459,7 +497,7 @@ class BundleCap : Capability {
             ?.let { return it }
 
         if (ctx.options.bool("latest-only")) {
-            return listOfNotNull(latestSession(ctx.cwd))
+            return listOfNotNull(discover(ctx, Long.MIN_VALUE).firstOrNull()?.dir)
         }
 
         val sinceRaw = ctx.options.str("since") ?: DEFAULT_SINCE
@@ -473,7 +511,7 @@ class BundleCap : Capability {
                     "例如 30m / 2h / 1d / 0（全部）/ 2026-10-18 07:30",
                 )
         }
-        return sessionsSince(cutoff, ctx.cwd)
+        return discover(ctx, cutoff).map { it.dir }
     }
 
     private fun zipPackage(pkg: OhdPath): OhdPath {
@@ -490,9 +528,30 @@ class BundleCap : Capability {
         return zipPath
     }
 
-    private data class Artifact(val file: OhdPath, val kind: String)
+    /** [rel]：扩展产物在包内的固定位置（保留其原目录结构）。 */
+    private data class Artifact(val file: OhdPath, val kind: String, val rel: String? = null)
 
     private fun readArtifacts(manifest: JsonObject, dir: OhdPath): List<Artifact> {
+        // 扩展：按开工时记下的 @ohd-collect 声明归类；外链目录的文件不在 manifest 里，一律现扫
+        if (manifest["extension"] != null) {
+            val spec = ExtArtifacts.specOf(manifest)
+            val base = "ext/${sanitize(dir.fileName?.toString() ?: "ext")}"
+            return ExtArtifacts.files(dir).mapNotNull { r ->
+                when (val cat = spec.categoryOf(r.match)) {
+                    null -> null
+                    "crash" -> Artifact(r.file, ExtArtifacts.kindFor(cat))
+                    else -> Artifact(r.file, ExtArtifacts.kindFor(cat), "$base/${r.rel}")
+                }
+            }
+        }
+        // 还在跑或被杀：manifest 只是开工占位，产物清单按文件名推断
+        if (manifest["status"]?.jsonPrimitive?.contentOrNull == "running") {
+            return fs.list(dir).use { s ->
+                s.filter { fs.isRegularFile(it) && it.fileName.toString() != "manifest.json" }
+                    .mapNotNull { f -> inferKind(f.fileName.toString())?.let { Artifact(f, it) } }
+                    .toList()
+            }
+        }
         val arr = manifest["artifacts"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
         val out = mutableListOf<Artifact>()
         arr.forEach { el ->
@@ -505,18 +564,37 @@ class BundleCap : Capability {
         return out
     }
 
+    /** 会话内产物名是 `NNN-<kind>[-后缀].<ext>`：只认 bundle 会用到的几类，其余不收。 */
+    private fun inferKind(fileName: String): String? {
+        val stem = fileName.replace(Regex("""^\d{3}-"""), "")
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return when {
+            stem.startsWith("faultlog") -> "faultlog"
+            stem.startsWith("symbolized") -> "symbolized"
+            stem.startsWith("symbols") -> "symbols"
+            stem.startsWith("hilog") -> "hilog"
+            ext == "csv" && stem.startsWith("monitor") -> "monitor-csv"
+            ext == "csv" -> "watch-csv"
+            ext == "ohd" -> "script"
+            ext in setOf("jpeg", "jpg", "png") -> "shot"
+            stem.startsWith("layout") && ext == "json" -> "layout"
+            else -> null
+        }
+    }
+
     private fun bucketOf(kind: String): String = when {
-        kind == "faultlog" || kind == "symbols" -> "crash"
+        kind == "faultlog" || kind == "symbols" || kind == "symbolized" -> "crash"
         kind == "hilog" -> "logs"
+        kind.startsWith("ext") -> "ext"
         kind in setOf("shot", "annotated", "diffmap", "replay-gif") -> "frames"
-        kind in setOf("watch-csv", "mem-raw") -> "metrics"
+        kind in setOf("watch-csv", "monitor-csv", "mem-raw") -> "metrics"
         kind == "script" -> "repro"
         kind == "layout" -> "layout"
         else -> "misc"
     }
 
     private fun reasonFor(key: String, reproNote: String?): String = when (key) {
-        "env" -> "会话未记录设备信息"
+        "env" -> "会话未记录设备信息（长跑被强杀时常见）；加 --device <序列号> 可从在线设备补录"
         "frames" -> "会话里没有截图"
         "logs" -> "会话里没有 hilog 产物（未执行 ohd log start/stop）"
         "crash" -> "会话里没有 faultlog（未执行 ohd crash）"
@@ -524,6 +602,89 @@ class BundleCap : Capability {
         "metrics" -> "会话里没有 watch/mem 的 csv 产物"
         "repro" -> reproNote ?: "会话里没有 replay 脚本"
         else -> "未采集"
+    }
+
+    private inner class CrashGroup(val key: String) {
+        var raw: Artifact? = null
+        var symbols: Artifact? = null
+        var symbolized: Artifact? = null
+        val fileKey: String get() = key.map { if (it.isLetterOrDigit() || it in "-_.") it else '_' }.joinToString("")
+        // 有设备故障名就信前缀：fdsan 等的 Reason 也是 Signal，按正文会被误判成 cppcrash 而抢走主崩溃
+        val kind: String? by lazy {
+            if (CrashIndex.keyFromFileName(key) != null) key.substringBefore('-') else raw?.let { detectCrashKind(it.file) }
+        }
+
+        fun toEntry(): CrashIndex.Entry {
+            val sym = symbols?.let { CaseFacts.readJson(it.file) }
+            val frames = (sym?.get("frames") as? JsonArray).orEmpty()
+            val head = if (sym == null) raw?.let { runCatching { CrashParser.parse(fs.headLines(it.file, 200).joinToString("\n")) }.getOrNull() } else null
+            fun s(k: String) = sym?.get(k)?.jsonPrimitive?.contentOrNull
+            return CrashIndex.Entry(
+                key = key,
+                kind = kind ?: "",
+                time = CrashIndex.stampOf(key),
+                reason = s("reason") ?: head?.reason ?: "",
+                module = s("module") ?: head?.module ?: "",
+                raw = raw?.let { "crash/$fileKey.log" },
+                symbols = symbols?.let { "crash/$fileKey.symbols.json" },
+                symbolized = symbolized?.let { "crash/$fileKey.symbolized.txt" },
+                resolved = frames.count { (it as? JsonObject)?.get("note")?.jsonPrimitive?.contentOrNull.isNullOrEmpty() },
+                processed = frames.size,
+            )
+        }
+    }
+
+    /**
+     * 崩溃产物按设备故障名归组：原文看文件名（新产物带名）或正文拼名（老产物），
+     * 符号结果看 `source` 字段，人读版看头部「来源」。同名多份取最新写的那份。
+     * 认不出名的符号结果按 reason/module 找原文，仍找不到就单独成组，不丢。
+     */
+    private fun groupCrashes(arts: List<Artifact>): List<CrashGroup> {
+        val groups = linkedMapOf<String, CrashGroup>()
+        fun newer(a: Artifact?, b: Artifact): Boolean =
+            a == null || runCatching { fs.lastModifiedMillis(b.file) > fs.lastModifiedMillis(a.file) }.getOrDefault(false)
+        fun group(key: String) = groups.getOrPut(key) { CrashGroup(key) }
+        fun fallbackKey(prefix: String, a: Artifact) = "$prefix-" + (sha256(a.file) ?: a.file.fileName.toString()).take(8)
+
+        arts.filter { it.kind == "faultlog" }.forEach { a ->
+            val key = CrashIndex.keyFromFileName(a.file.fileName.toString())
+                ?: runCatching { CrashIndex.keyFromContent(fs.readString(a.file)) }.getOrNull()
+                ?: fallbackKey("faultlog", a)
+            val g = group(key)
+            if (newer(g.raw, a)) g.raw = a
+        }
+        val rawHeads by lazy {
+            groups.values.mapNotNull { g ->
+                g.raw?.let { r -> runCatching { CrashParser.parse(fs.headLines(r.file, 200).joinToString("\n")) }.getOrNull()?.let { g to it } }
+            }
+        }
+        fun matchByContent(reason: String?, module: String?): CrashGroup? =
+            rawHeads.filter { (_, h) -> reason != null && h.reason == reason && (module.isNullOrEmpty() || h.module == module) }
+                .singleOrNull()?.first
+
+        arts.filter { it.kind == "symbols" }.forEach { a ->
+            val json = CaseFacts.readJson(a.file)
+            val source = json?.get("source")?.jsonPrimitive?.contentOrNull
+            val key = source?.let { CrashIndex.keyFromFileName(it) }
+                ?: CrashIndex.keyFromFileName(a.file.fileName.toString())
+                ?: matchByContent(json?.get("reason")?.jsonPrimitive?.contentOrNull, json?.get("module")?.jsonPrimitive?.contentOrNull)?.key
+                ?: fallbackKey("symbols", a)
+            val g = group(key)
+            if (newer(g.symbols, a)) g.symbols = a
+        }
+        arts.filter { it.kind == "symbolized" }.forEach { a ->
+            val source = runCatching {
+                fs.headLines(a.file, 6).firstOrNull { it.startsWith("# 来源: ") }?.removePrefix("# 来源: ")?.trim()
+            }.getOrNull()
+            val key = source?.let { CrashIndex.keyFromFileName(it) }
+                ?: CrashIndex.keyFromFileName(a.file.fileName.toString())
+                // 人读版与符号结果同一次 sym 产出、同一个来源名：跟着它的组走
+                ?: groups.values.firstOrNull { g -> source != null && g.symbols?.let { CaseFacts.readJson(it.file)?.get("source")?.jsonPrimitive?.contentOrNull } == source }?.key
+                ?: fallbackKey("symbolized", a)
+            val g = group(key)
+            if (newer(g.symbolized, a)) g.symbolized = a
+        }
+        return groups.values.sortedByDescending { CrashIndex.stampOf(it.key) }
     }
 
     /** 主崩溃优先级：硬崩溃 > JS 崩溃 > 卡死。 */
@@ -595,6 +756,12 @@ class BundleCap : Capability {
         }
         crashKind?.let { sb.appendLine("- 崩溃类型：$it") }
         sb.appendLine()
+        val extReports = placed.filter { (_, _, k) -> k == ExtArtifacts.kindFor("report") }
+        if (extReports.isNotEmpty()) {
+            sb.appendLine("## 扩展报告（先看这些）")
+            extReports.forEach { (rel, _, _) -> sb.appendLine("- `$rel`") }
+            sb.appendLine()
+        }
         sb.appendLine("## 包含的产物")
         placed.forEach { (rel, _, _) -> sb.appendLine("- `$rel`") }
         sb.appendLine()
@@ -646,25 +813,60 @@ class BundleCap : Capability {
      * 原来只能手拼 `--session a,b,c`（一次冒烟 8 个目录，漏一个就缺件），
      * 或全量打包（148 个会话 → 96 MB，含大量无关 layout）。
      */
-    private fun sessionsSince(cutoff: Long, cwd: OhdPath): List<OhdPath> {
-        val root = Session.defaultRoot(cwd)
-        if (!fs.isDirectory(root)) return emptyList()
-        return fs.list(root).use { st ->
-            st.filter { fs.isRegularFile(it.resolve("manifest.json")) }
-                .filter { d ->
-                    val name = d.fileName.toString()
-                    // 目录名：yyyyMMdd-HHmmss-<capability>；capability 可能含 '-'，取前 15 字符
-                    val ts = name.take(15)
-                    // 旧版用 LocalDateTime.parse(...).isBefore(cutoff)；目录名就是本地时间，
-                    // TimeFmt.parse 同样按本地时区解，再比 Long 等价。
-                    val ms = TimeFmt.parse(ts, TS) ?: return@filter false
-                    ms >= cutoff
-                }
-                // 最新优先：同一类产物有多个会话时（例如符号化跑过两次），
-                // 取最近的才不会拿旧崩溃的符号去套这次的主崩溃。
-                .sortedWith { a, b -> b.compareTo(a) }
-                .toList()
+    private data class Found(val dir: OhdPath, val startMs: Long, val lastMs: Long)
+
+    /**
+     * 候选 = 证据根 device/ ∪ 本次 --session-root ∪ 当前目录旧版 ohd-evidence/device（统一证据根之前的会话）。
+     * 按「最后一次写入 ≥ cutoff」取：3h 的 monkey 刚跑完也算本次测试，不能因为开始得早被漏掉。
+     * 最新活动优先：同一类产物有多个会话时（例如符号化跑过两次），取最近的。
+     */
+    private fun discover(ctx: RunContext, cutoff: Long): List<Found> {
+        val dirs = linkedSetOf<String>()
+        listOfNotNull(Session.defaultRoot(), ctx.sessionRoot, Session.legacyRoot(ctx.cwd).resolve("device")).forEach { root ->
+            if (fs.isDirectory(root)) {
+                fs.list(root).use { st -> st.filter { fs.isDirectory(it) }.forEach { dirs += it.toAbsolutePath().normalize().toString() } }
+            }
         }
+        val device = ctx.options.str("device")
+        // 会话开始得比窗口早一周以上就不可能还在活动，省掉逐个列目录
+        val startFloor = if (cutoff == Long.MIN_VALUE) Long.MIN_VALUE else cutoff - 7 * 86_400_000L
+        return dirs.asSequence().map { OhdPath.of(it) }
+            .filter { fs.isRegularFile(it.resolve("manifest.json")) }
+            .mapNotNull { d ->
+                // 目录名：yyyyMMdd-HHmmss-<capability>[-设备]；目录名就是本地时间
+                val start = TimeFmt.parse(d.fileName.toString().take(15), TS) ?: return@mapNotNull null
+                if (start < startFloor) return@mapNotNull null
+                if (device != null && !belongsTo(d, device)) return@mapNotNull null
+                val last = ExtArtifacts.lastActivity(d) ?: start
+                Found(d, start, maxOf(start, last)).takeIf { it.lastMs >= cutoff }
+            }
+            .sortedWith(compareByDescending<Found> { it.lastMs }.thenByDescending { it.startMs })
+            .toList()
+    }
+
+    /**
+     * 会话都没记录设备（长跑被强杀，只剩开工占位）时，显式 `--device` 才从在线设备补指纹；
+     * 不猜当前连着的是哪台，免得把别的机器的版本号写进包。
+     */
+    private fun liveDevice(ctx: RunContext): JsonObject? {
+        val want = ctx.options.str("device") ?: return null
+        val info = Hdcs.deviceInfoOrNull(ctx) ?: return null
+        val map = info.asMap()
+        if (map["connectKey"]?.let { it == want } == false) return null
+        ctx.out.info("会话未记录设备信息，已从在线设备 $want 补录（env/device.json 标注 source=live）")
+        return buildJsonObject {
+            map.forEach { (k, v) -> put(k, v) }
+            put("source", "live")
+        }
+    }
+
+    /** 没记录设备的会话（离线 sym 等）不排除；记录了就必须对上。 */
+    private fun belongsTo(dir: OhdPath, device: String): Boolean {
+        val label = Self.safeLabel(device)
+        if (label != null && dir.fileName.toString().endsWith("-$label")) return true
+        val m = CaseFacts.readJson(dir.resolve("manifest.json")) ?: return true
+        val key = (m["device"] as? JsonObject)?.get("connectKey")?.jsonPrimitive?.contentOrNull ?: return true
+        return key == device
     }
 
     /** 支持 `30m` / `2h` / `1d` 相对量与 `2026-10-18 07:30[:ss]` 绝对时间，统一返回 epoch 毫秒。 */
@@ -685,18 +887,6 @@ class BundleCap : Capability {
         }
         return null
     }
-
-    private fun latestSession(cwd: OhdPath): OhdPath? {
-        val root = Session.defaultRoot(cwd)
-        if (!fs.isDirectory(root)) return null
-        return fs.list(root).use { s ->
-            s.filter { fs.isDirectory(it) && fs.isRegularFile(it.resolve("manifest.json")) }
-                .maxByOrNull { runCatching { fs.lastModifiedMillis(it) }.getOrDefault(0L) }
-        }
-    }
-
-    private fun defaultCaseRoot(cwd: OhdPath): OhdPath =
-        (Session.defaultRoot(cwd).parent ?: Session.defaultRoot(cwd)).resolve("cases")
 
     private fun sanitize(s: String): String =
         s.map { if (it.isLetterOrDigit() || it == '-' || it == '_' || it == '.') it else '-' }.joinToString("").take(80)

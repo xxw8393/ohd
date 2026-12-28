@@ -25,6 +25,8 @@ python3 $S/run_detached.py \
   --duration 2h --run-root /tmp/ohd_monkey2h
 # 打印 RUN=… orch_pid=…；ppid 应为 1
 # 收网：python3 $S/analyze_run.py --run "$RUN"
+# 交研发：任意目录 ohd bundle --device 63R0226113004249 --report --zip（刚跑完用默认窗口；隔夜再打加 --since 12h）
+#   monkey 会话 + scene_capture（external.json 指向 --out-dir）+ 崩溃去重一起进包
 ```
 
 ## 硬参数（别省）
@@ -36,6 +38,10 @@ python3 $S/run_detached.py \
 | 插件 | `ohd --ext-timeout 0 --ext-mem 0 ohos_automation_scene_capture` | 默认 ext-mem=2g / 超时会杀长采 |
 | 脱管 | `Popen(…, start_new_session=True)` | macOS 无 setsid；校验 `ps -o pid,ppid` 且 ppid=1 |
 | 编排 | `set +e` 接 monkey rc | `set -e` + monkey 非 0 → orch 未写 COMPLETE 且可能带走 capture |
+
+## 要不要再挂 monitor
+一般不挂：monkey 已全程抓 hilog + PSS/GL/Graph + 崩溃现场，scene_capture 已有内存分项/dmabuf/REPORT，再挂 monitor 是第三路 hilog + 采样，会抢设备、污染要看的数据。
+只有要 `--check-layout`（布局漂移）或要一个不随 monkey 进程死掉的独立观察者时才挂：**monkey 起来之后**再起（不写 `--duration` 才能跟随 monkey 剩余时长，先起会退 30m），`--interval 30s` 降负载，同样 `start_new_session` 脱管。
 
 ## 崩溃 vs 编排被杀（先分清）
 | 现象 | 含义 | 动作 |

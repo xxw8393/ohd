@@ -8,6 +8,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * 后台工作的统一入口：**用协程替代 `Thread`**。
@@ -56,4 +61,16 @@ object Bg {
 
     /** 当前作用域是否还在跑（被 [shutdownBg] 取消后为 false）。 */
     fun isActive(): Boolean = job.isActive
+
+    /**
+     * 最多 [concurrency] 路并发执行阻塞的 [f]，按输入顺序返回结果。
+     * 给「每项起一个子进程、耗时在等 IO」的批量调用用（如逐个拉设备文件）。
+     */
+    fun <T, R> parallelMap(items: List<T>, concurrency: Int, f: (T) -> R): List<R> {
+        if (items.size <= 1 || concurrency <= 1) return items.map(f)
+        return runBlocking {
+            val gate = Semaphore(concurrency)
+            items.map { item -> async(Dispatchers.Default) { gate.withPermit { f(item) } } }.awaitAll()
+        }
+    }
 }

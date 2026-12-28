@@ -60,6 +60,11 @@ object CaseFacts {
         val capability: String,
         val device: JsonObject?,
         val crash: CrashReport?,
+        /** 包内全部崩溃（去重后）；老包没有索引时为空。 */
+        val crashes: List<CrashIndex.Entry>,
+        val mainCrash: String?,
+        /** 扩展按 @ohd-collect report 声明的报告，包内相对路径。 */
+        val extReports: List<String>,
         val stack: StackInfo,
         val metrics: MetricSummary?,
         val frames: List<FrameFile>,
@@ -118,11 +123,15 @@ object CaseFacts {
         val completeness = readJson(dir.resolve("COMPLETENESS.json"))
         val context = readJson(dir.resolve("context.json"))
 
-        val rawCrash = dir.resolve("crash/raw.log").takeIf { fs.isRegularFile(it) }
+        // 新包：crash/index.json 标出主崩溃及其配对文件；老包回落固定文件名
+        val (crashes, mainKey) = CrashIndex.fromJson(readJson(dir.resolve(CrashIndex.FILE)))
+        val main = crashes.firstOrNull { it.key == mainKey }
+        val rawRel = main?.raw ?: "crash/raw.log".takeIf { crashes.isEmpty() }
+        val rawCrash = rawRel?.let { dir.resolve(it) }?.takeIf { fs.isRegularFile(it) }
         val crash = rawCrash?.let { f ->
-            runCatching { CrashParser.parse(fs.readString(f), f.fileName?.toString() ?: "") }.getOrNull()
+            runCatching { CrashParser.parse(CrashParser.stackPart(fs.readString(f)), main?.key ?: f.fileName?.toString() ?: "") }.getOrNull()
         }
-        val symbols = readJson(dir.resolve("crash/symbols.json"))
+        val symbols = (main?.symbols ?: "crash/symbols.json".takeIf { crashes.isEmpty() })?.let { readJson(dir.resolve(it)) }
         val metrics = readMetrics(dir.resolve("metrics/sample.csv"))
         val stepLines = readSteps(dir.resolve("repro/steps.json"))
         val frames = dir.resolve("frames").takeIf { fs.isDirectory(it) }?.let { listFrames(it) } ?: emptyList()
@@ -137,7 +146,7 @@ object CaseFacts {
         val hints = mutableListOf<String>()
         missing.forEach { (k, reason) ->
             when (k) {
-                "symbols" -> hints.add("栈只有地址没有函数名：用 ohd sym --crash crash/raw.log --so-dir <debug so 目录> 重做符号化")
+                "symbols" -> hints.add("栈只有地址没有函数名：用 ohd sym --crash ${rawRel ?: "crash/<故障名>.log"} --so-dir <debug so 目录> 重做符号化")
                 "crash" -> hints.add("没有崩溃原文：本包只能说明现象，不能说明崩溃点")
                 "logs" -> hints.add("没有日志：异常发生前的运行轨迹不可知，用 ohd log start/stop 补采")
                 "metrics" -> hints.add("没有指标序列：无法判断内存/CPU 趋势，用 ohd watch 补采")
@@ -166,6 +175,13 @@ object CaseFacts {
             capability = context?.get("capability")?.jsonPrimitive?.contentOrNull ?: "-",
             device = context?.get("device") as? JsonObject,
             crash = crash,
+            crashes = crashes,
+            mainCrash = main?.key,
+            extReports = (context?.get("artifacts") as? JsonArray).orEmpty().mapNotNull { a ->
+                val o = a as? JsonObject ?: return@mapNotNull null
+                if (o["kind"]?.jsonPrimitive?.contentOrNull != "ext-report") return@mapNotNull null
+                o["path"]?.jsonPrimitive?.contentOrNull
+            },
             stack = stack,
             metrics = metrics,
             frames = frames,

@@ -71,19 +71,30 @@ class Session(val dir: OhdPath, val capability: String) {
         }
     }
 
-    fun writeManifest(device: DeviceInfo?, extra: Map<String, String> = emptyMap()): OhdPath {
+    /**
+     * [running] = 开工时先落一份占位：长跑被杀也留有 manifest，bundle 据 `status=running`
+     * 改为按文件名推断产物，而不是把整个会话当成空的。
+     */
+    fun writeManifest(
+        device: DeviceInfo?,
+        extra: Map<String, String> = emptyMap(),
+        running: Boolean = false,
+        spec: ohd.core.ext.ExtSpec? = null,
+    ): OhdPath {
         val manifest = buildJsonObject {
             // 与 JSON 信封的 ohd/1 区分开：同名不同结构会让消费者无法判断拿到的是什么
             put("schema", "ohd-manifest/1")
             put("capability", capability)
+            put("status", if (running) "running" else "finished")
             put("startedAt", TimeFmt.isoLocal(startedAtMs))
-            put("finishedAt", TimeFmt.isoLocal(now()))
+            if (!running) put("finishedAt", TimeFmt.isoLocal(now()))
             device?.let { d ->
                 put("device", buildJsonObject {
                     d.asMap().forEach { (k, v) -> put(k, v) }
                 })
             }
             extra.forEach { (k, v) -> put(k, v) }
+            spec?.let { put("extensionSpec", it.toJson()) }
             put("commands", buildJsonArray { commands.forEach { add(it) } })
             put("artifacts", buildJsonArray { artifacts.forEach { add(it) } })
             put("env", buildJsonObject {
@@ -103,23 +114,39 @@ class Session(val dir: OhdPath, val capability: String) {
         /** 目录名时间戳模式；与历史产物保持一致，不能改。 */
         private const val TS = "yyyyMMdd-HHmmss"
 
-        /** 证据根目录。可见、名字标明用途：device 是每次操作的会话，cases 是打好的证据包。 */
+        /** 证据根目录名。可见、名字标明用途：device 是每次操作的会话，cases 是打好的证据包。 */
         const val EVIDENCE_DIR = "ohd-evidence"
+        const val ROOT_KEY = "OHD_EVIDENCE_ROOT"
 
-        fun evidenceRoot(cwd: OhdPath = OhdPath.of("").toAbsolutePath()): OhdPath = cwd.resolve(EVIDENCE_DIR)
+        /** 单测注入。 */
+        internal var overrideRoot: OhdPath? = null
 
-        fun defaultRoot(cwd: OhdPath = OhdPath.of("").toAbsolutePath()): OhdPath = evidenceRoot(cwd).resolve("device")
+        /**
+         * 全局唯一的证据根：不随执行目录变，收集整理都在一处。
+         * `ohd config set OHD_EVIDENCE_ROOT <目录>`（或同名环境变量）可改，默认 `~/ohd-evidence`。
+         */
+        fun evidenceRoot(): OhdPath {
+            overrideRoot?.let { return it }
+            val raw = OhdConfig.sysenv()(ROOT_KEY)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return ohd.platform.Env.home.resolve(EVIDENCE_DIR)
+            val expanded = if (raw == "~" || raw.startsWith("~/")) ohd.platform.Env.home.toString() + raw.substring(1) else raw
+            return OhdPath.of(expanded).toAbsolutePath().normalize()
+        }
 
-        /** 可批量回放的录制脚本：ohd-evidence/record/record-<设备>-<时间>.ohd */
+        fun defaultRoot(): OhdPath = evidenceRoot().resolve("device")
+
+        /** 旧版按执行目录放的证据根；bundle 仍会扫，老会话不丢。 */
+        fun legacyRoot(cwd: OhdPath): OhdPath = cwd.resolve(EVIDENCE_DIR)
+
+        /** 可批量回放的录制脚本：<证据根>/record/record-<设备>-<时间>.ohd */
         fun recordScript(
             device: String,
-            cwd: OhdPath = OhdPath.of("").toAbsolutePath(),
             timestampMs: Long = now(),
         ): OhdPath {
             val safe = device.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
             require(safe.isNotEmpty()) { "设备标识为空" }
             val stamp = TimeFmt.format(timestampMs, TS)
-            val dir = evidenceRoot(cwd).resolve("record")
+            val dir = evidenceRoot().resolve("record")
             var path = dir.resolve("record-$safe-$stamp.ohd")
             var idx = 2
             while (fs.exists(path)) {
@@ -132,11 +159,10 @@ class Session(val dir: OhdPath, val capability: String) {
         fun create(
             capability: String,
             root: OhdPath? = null,
-            cwd: OhdPath = OhdPath.of("").toAbsolutePath(),
             timestampMs: Long = now(),
             label: String? = null,
         ): Session {
-            val base = root ?: defaultRoot(cwd)
+            val base = root ?: defaultRoot()
             // 多设备并行时同秒启动会撞目录名，用设备标识后缀隔开
             val suffix = Self.safeLabel(label)?.let { "-$it" } ?: ""
             val name = "${TimeFmt.format(timestampMs, TS)}-${sanitize(capability)}$suffix"
@@ -146,7 +172,9 @@ class Session(val dir: OhdPath, val capability: String) {
                 idx += 1
                 dir = base.resolve("$name-$idx")
             }
-            return Session(dir, capability)
+            val s = Session(dir, capability)
+            runCatching { s.writeManifest(null, running = true) }
+            return s
         }
 
         fun writeText(path: OhdPath, text: String): OhdPath {

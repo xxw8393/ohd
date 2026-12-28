@@ -154,7 +154,7 @@ class MapCap : Capability {
     private fun export(ctx: RunContext, bundle: String, started: Long): Int {
         val doc = WorldMap.load(bundle)
         val out = ctx.options.str("out")?.let { OhdPath.of(it) }
-            ?: OhdPath.of("ohd-evidence", "worldmap-${bundle.replace('.', '_')}.json")
+            ?: ohd.core.Session.evidenceRoot().resolve("worldmap-${bundle.replace('.', '_')}.json")
         out.toAbsolutePath().parent?.let { fs.createDirectories(it) }
         fs.writeString(out, WorldMap.encode(doc) + "\n")
         if (ctx.out.jsonMode) {

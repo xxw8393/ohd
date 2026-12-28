@@ -51,8 +51,9 @@ ohd — 移动端真机能力工具箱 @VERSION@ (@PLATFORM@)
   @OHD@ config env         # 输出 export 行，可 eval 进当前 shell
 
 产物与会话
-  每次操作的证据落在 ./ohd-evidence/device/<时间戳>-<能力>/，含 manifest.json；
-  合并好的证据包在 ./ohd-evidence/cases/。换根目录用 --session-root。
+  证据根默认 ~/ohd-evidence，不随执行目录变；改用 @OHD@ config set OHD_EVIDENCE_ROOT <目录>。
+  每次操作的会话在 <证据根>/device/<时间戳>-<能力>/，含 manifest.json；
+  合并好的证据包在 <证据根>/cases/。单次命令换位置用 --session-root。
 
 退出码
   0 成功      2 用法错误    3 无设备 / 未授权   4 断言失败

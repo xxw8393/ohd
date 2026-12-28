@@ -55,6 +55,7 @@ import ohd.core.caps.WaitCap
 import ohd.core.caps.VideoCap
 import ohd.core.caps.WatchCap
 import ohd.core.OhdConfig
+import ohd.core.ext.ExtArtifacts
 import ohd.core.ext.Extension
 import ohd.core.ext.Extensions
 import ohd.platform.OhdPath
@@ -130,7 +131,7 @@ private val VALUED_OPTIONS = setOf(
     "avoid-text", "scene", "swipe-dir", "max-swipes", "expect", "settle", "timeout", "index",
     "max-restarts", "drive", "role", "track", "binary", "remote-dir", "back-expect",
     // 崩溃与符号化
-    "crash", "hap-dir", "so-dir", "hap", "steps", "name", "out", "session", "soak", "map", "coords",
+    "crash", "hap-dir", "so-dir", "hap", "kind", "steps", "name", "out", "session", "soak", "map", "coords",
     "algo", "to", "max-pages", "min-kb", "max",
 )
 
@@ -447,24 +448,33 @@ private fun dispatch(argv: List<String>): Int {
         // 但 ohd 自己的全局选项要剥掉——它们已通过 OHD_* 环境变量交付，
         // 透传只会让脚本收到自己没定义的 --device/--json 而报错
         val extEnv = Env(explicitHdc = parsed.values["hdc"], explicitLlvm = parsed.values["llvm"], explicitAdb = parsed.values["adb"], sysenv = OhdConfig.sysenv())
-        val exit = Extensions.exec(
-            ext = ext,
-            args = stripOhdOptions(argv.drop(parsed.capabilityIndex + 1)),
-            env = Extensions.envOf(
-                hdc = extEnv.hdc.argv0().takeIf { it.isNotBlank() },
-                llvm = extEnv.llvmAddr2line.argv0().takeIf { it.isNotBlank() },
-                device = parsed.values["device"],
-                sessionRoot = parsed.values["session-root"]?.let { OhdPath.of(it) },
-                json = parsed.flags.contains("json"),
-                ascii = parsed.flags.contains("ascii"),
-            ),
-            timeoutMs = extTimeoutOf(parsed),
-            memLimitMb = extMemOf(parsed),
-            maxLines = parsed.values["ext-max-lines"]?.toIntOrNull()
-                ?: Extensions.DEFAULT_MAX_LINES,
-            raw = parsed.flags.contains("ext-raw"),
+        val sessionRoot = parsed.values["session-root"]?.let { OhdPath.of(it) }
+        val baseEnv = Extensions.envOf(
+            hdc = extEnv.hdc.argv0().takeIf { it.isNotBlank() },
+            llvm = extEnv.llvmAddr2line.argv0().takeIf { it.isNotBlank() },
+            device = parsed.values["device"],
+            sessionRoot = sessionRoot,
+            json = parsed.flags.contains("json"),
+            ascii = parsed.flags.contains("ascii"),
         )
-        return exit
+        return ExtArtifacts.runInSession(
+            ext = ext,
+            env = baseEnv,
+            archive = !parsed.flags.contains("no-archive"),
+            sessionRoot = sessionRoot,
+            device = parsed.values["device"],
+        ) { env ->
+            Extensions.exec(
+                ext = ext,
+                args = stripOhdOptions(argv.drop(parsed.capabilityIndex + 1)),
+                env = env,
+                timeoutMs = extTimeoutOf(parsed),
+                memLimitMb = extMemOf(parsed),
+                maxLines = parsed.values["ext-max-lines"]?.toIntOrNull()
+                    ?: Extensions.DEFAULT_MAX_LINES,
+                raw = parsed.flags.contains("ext-raw"),
+            )
+        }
     }
     if (parsed.flags.contains("help") || parsed.flags.contains("h")) {
         println(UsageDocs.render(cap))
@@ -550,15 +560,18 @@ private fun dispatch(argv: List<String>): Int {
         capability = capName,
         builtinNames = caps().keys,
     )
-    val code = cap.run(ctx)
-    // 统一落 manifest：任何能力只要创建了会话，就必须留下产物元数据（bundle 靠它归类）
-    if (ctx.sessions.isNotEmpty()) {
-        val dev = Hdcs.deviceInfoOrNull(ctx)
-        ctx.sessions.forEach { s ->
-            runCatching { s.writeManifest(dev, s.verdict?.let { mapOf("verdict" to it) } ?: emptyMap()) }
+    try {
+        return cap.run(ctx)
+    } finally {
+        // 统一落 manifest：任何能力只要创建了会话，就必须留下产物元数据（bundle 靠它归类）；
+        // 能力中途抛异常也要落，否则已抓到的产物只剩开工占位
+        if (ctx.sessions.isNotEmpty()) {
+            val dev = Hdcs.deviceInfoOrNull(ctx)
+            ctx.sessions.forEach { s ->
+                runCatching { s.writeManifest(dev, s.verdict?.let { mapOf("verdict" to it) } ?: emptyMap()) }
+            }
         }
     }
-    return code
 }
 
 internal class Parsed(
@@ -932,7 +945,7 @@ private fun runOnAllDevices(
     // 等全部退出
     val codes = children.map { ch ->
         while (isProcessAlive(ch.pid)) ohd.platform.Env.sleepMillis(50)
-        0
+        ohd.platform.exitCodeOf(ch.pid)
     }
     val elapsed = children.map { ohd.platform.Env.nowMillis() - it.startedAt }
 
@@ -940,15 +953,14 @@ private fun runOnAllDevices(
     Stdio.outLine("── 汇总 ──")
     children.forEachIndexed { i, ch ->
         val code = codes[i]
-        // 并行子进程的退出码拿不到（平台抽象只给存活状态），用是否存活过判断
-        val mark = "✓"
+        val mark = if (code == null || code == 0) "✓" else "✗"
         Stdio.outLine(
             "$mark ${ch.cand.key.padEnd(width)}  ${ch.cand.kind.label.padEnd(7)}  " +
-                fmt("%6.1fs", elapsed[i] / 1000.0) + "  退出码 $code",
+                fmt("%6.1fs", elapsed[i] / 1000.0) + "  退出码 ${code ?: "?"}",
         )
     }
     Stdio.outLine("")
-    return ExitCode.OK
+    return codes.filterNotNull().firstOrNull { it != 0 } ?: ExitCode.OK
 }
 
 private fun printExtensionHelp(ext: Extension) {
@@ -956,5 +968,6 @@ private fun printExtensionHelp(ext: Extension) {
     Stdio.outLine("")
     Stdio.outLine("类型：${ext.kind.label}    文件：${ext.file}")
     Stdio.outLine("参数原样透传给脚本（ohd 不解析扩展选项）。看实现：ohd ext docs ${ext.name}")
-    Stdio.outLine("注入变量：OHD_SELF OHD_HDC OHD_DEVICE OHD_SESSION_ROOT OHD_JSON OHD_EXT")
+    Stdio.outLine("注入变量：OHD_SELF OHD_HDC OHD_DEVICE OHD_EVIDENCE_ROOT OHD_SESSION_ROOT OHD_SESSION_DIR OHD_JSON OHD_EXT")
+    Stdio.outLine("产物声明：ohd ext check ${ext.name}")
 }

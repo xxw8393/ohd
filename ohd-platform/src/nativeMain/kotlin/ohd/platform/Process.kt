@@ -49,6 +49,7 @@ import platform.posix.read
 import platform.posix.setsid
 import platform.posix.signal
 import platform.posix.strerror
+import platform.posix.WNOHANG
 import platform.posix.waitpid
 import platform.posix.write
 import platform.posix._exit
@@ -121,6 +122,12 @@ actual fun runProcess(spec: ProcSpec): ProcOutcome {
             devNull = open("/dev/null", O_RDONLY)
             if (devNull < 0) return@memScoped spawnFail("open(/dev/null)", startNs)
         }
+
+        // 多线程并发 runProcess 时，别的线程 fork 出的子进程会继承这些 fd；
+        // 写端漏进兄弟进程，本进程的读端要等兄弟退出才见 EOF。dup2 到 0/1/2 会清掉该标志，不影响本子进程。
+        val ownFds = mutableListOf(outFds[0], outFds[1], errFds[0], errFds[1])
+        if (spec.stdinData != null) { ownFds += inFds[0]; ownFds += inFds[1] } else ownFds += devNull
+        ownFds.forEach { fcntl(it, F_SETFD, FD_CLOEXEC) }
 
         // argv/envp 必须在 fork 之前建好（见约束 1）；它们位于 memScoped 的 arena，
         // fork 后经 COW 对子进程可见。
@@ -636,8 +643,28 @@ actual fun spawnStreaming(
     }
 }
 
+/** 已被 [isProcessAlive] 回收的子进程 → 退出码，[exitCodeOf] 取到即移除。 */
+private val reaped = HashMap<Long, Int>()
+private val reapedLock = Mutex()
+
+actual fun exitCodeOf(pid: Long): Int? = reapedLock.withLock { reaped.remove(pid) }
+
 actual fun isProcessAlive(pid: Long): Boolean {
     if (pid <= 0) return false
+    if (reapedLock.withLock { pid in reaped }) return false
+    // 自己的子进程退出后是僵尸，kill(pid, 0) 仍返回 0：先 WNOHANG 回收，否则等它退出的循环永远不结束
+    memScoped {
+        val status = alloc<IntVar>()
+        val w = waitpid(pid.convert(), status.ptr, WNOHANG)
+        if (w == 0) return true
+        if (w.toLong() == pid) {
+            val st = status.value
+            val code = if ((st and 0x7f) == 0) (st shr 8) and 0xff else 128 + (st and 0x7f)
+            reapedLock.withLock { reaped[pid] = code }
+            return false
+        }
+        // w < 0（ECHILD）：不是本进程的子进程，退回存在性检查
+    }
     // kill(pid, 0) 只做存在性检查不发信号：
     // 返回 0 = 进程存在；EPERM = 存在但无权限（仍算活）；ESRCH = 不存在。
     if (kill(pid.convert(), 0) == 0) return true

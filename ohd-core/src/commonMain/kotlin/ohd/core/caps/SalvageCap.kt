@@ -117,7 +117,7 @@ class SalvageCap : Capability {
         // 只认 --session 会让用户传的目录被静默忽略、转而分析最新会话。
         (ctx.options.str("session") ?: ctx.options.positionals.firstOrNull())
             ?.let { return OhdPath.of(it).toAbsolutePath().normalize() }
-        val root = Session.defaultRoot(ctx.cwd)
+        val root = Session.defaultRoot()
         if (!fs.isDirectory(root)) {
             throw OhdError(ExitCode.USAGE, "没有会话目录可分析：$root\n  -> 用 ohd salvage <目录> 指定")
         }

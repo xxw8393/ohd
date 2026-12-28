@@ -491,7 +491,7 @@ class LogCap : Capability {
     /** 会话根下所有 hilog 产物，按 mtime 升序。 */
     private fun recordings(ctx: RunContext): List<OhdPath> {
         // sessionRoot 只有显式 --session-root 才有值；缺省时按默认证据根扫（否则 ls/--open latest 直接 NPE）
-        val root = ctx.sessionRoot ?: Session.defaultRoot(ctx.cwd)
+        val root = ctx.sessionRoot ?: Session.defaultRoot()
         if (!fs.isDirectory(root)) return emptyList()
         return runCatching {
             fs.walk(root, 4).use { s ->

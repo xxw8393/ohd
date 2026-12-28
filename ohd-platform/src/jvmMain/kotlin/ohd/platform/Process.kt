@@ -91,6 +91,7 @@ actual fun spawnDetached(
         pb.redirectInput(ProcessBuilder.Redirect.PIPE)
         val child = pb.start()
         runCatching { child.outputStream.close() }
+        children[child.pid()] = child
         DetachedProcess(pid = child.pid())
     } catch (e: Throwable) {
         DetachedProcess(pid = null, spawnError = e.message ?: e::class.simpleName)
@@ -132,10 +133,21 @@ actual fun spawnStreaming(
                 // 进程被 kill / 管道断开都属于正常收尾
             }
         }
+        children[child.pid()] = child
         DetachedProcess(pid = child.pid())
     } catch (e: Throwable) {
         DetachedProcess(pid = null, spawnError = e.message ?: e::class.simpleName)
     }
+}
+
+/** 本进程起的子进程，[exitCodeOf] 取退出码用；取到即移除。 */
+private val children = java.util.concurrent.ConcurrentHashMap<Long, Process>()
+
+actual fun exitCodeOf(pid: Long): Int? {
+    val p = children[pid] ?: return null
+    if (p.isAlive) return null
+    children.remove(pid)
+    return p.exitValue()
 }
 
 actual fun isProcessAlive(pid: Long): Boolean =

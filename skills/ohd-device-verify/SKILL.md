@@ -45,7 +45,8 @@ $OHD doctor          # 先自证环境：hdc 找得到、设备在线
 | 截图确认界面 | `shot` | 加 `--grid 100` 出坐标网格；`--boxes` 框出节点 |
 | 抓日志 | `log start` → 操作 → `log save` | 或 `log snap` 抓当前缓冲 |
 | 崩溃列表/详情 | `crash --list` → `crash --name <f> --details` | 落盘前先 `--list` 看有没有 |
-| 崩溃栈符号化 | `sym --crash <faultlog> --so-dir a:b` | 或 `sym --latest`；buildId 不符加 `--allow-mismatch` |
+| 崩溃栈符号化 | `sym --crash <faultlog> --so-dir a:b` | 或 `sym --latest`；buildId 不符加 `--allow-mismatch`；人读版 `NNN-symbolized-<故障名>.txt` |
+| 批量符号化 | `sym all --since 2h --kind crash` | `--kind crash,freeze,other`；`--all` 是「所有设备」，批量全部写位置参数 `all` |
 | 内存快照 | `mem --bundle <包名> --top 15` | 加 `--show-dmabuf` 带上 DMA |
 | 内存短跟踪 | `watch --bundle b --duration 60s` | 每次读取间隔 `--interval` |
 | 内存长稳 | `soak --bundle b --duration 30m` | 有 `--drive <脚本>` 可边跑边压 |
@@ -84,6 +85,9 @@ $OHD bundle --out /tmp/case --name 闪退-打开相册 --redact --report --zip
 #    COMPLETENESS.json   约束读：七类必备件是否齐全
 #    旁路 zip            同名 .zip，目录仍保留
 ```
+
+证据都在证据根（默认 `~/ohd-evidence`，`ohd config set OHD_EVIDENCE_ROOT` 可改）：任意目录执行 `bundle` 结果相同，不给 `--out` 时包写到 `<证据根>/cases/`。
+包内 `crash/` 是窗口内全部崩溃/freeze 按故障名去重后的平铺文件 + `index.json`（标主崩溃）；扩展产物按其 `@ohd-collect` 声明进 `ext/<会话名>/`。
 
 `bundle` 退出码 **4 = 必备件缺失或 zip 失败**（包目录已写出，不是执行半途崩），缺什么在 README / `COMPLETENESS.json` 里写明。
 `--redact` 换掉用户路径/序列号/IP/MAC/手机号/邮箱/token，但**截图和裸 IP 不处理**。

@@ -49,6 +49,15 @@ class FmtCrossCheckTest {
     }
 
     @Test
+    fun matchesJdkOnPlusSign() {
+        for (v in listOf(0.0, 0.0004, 1.25, -1.25, -0.0004, 12.3456)) {
+            check("%+.3f MB/s", v)
+            check("%+.1f%%", v)
+        }
+        for (v in listOf(0, 5, -5)) check("%+d", v)
+    }
+
+    @Test
     fun matchesJdkOnStringsAndMixed() {
         check("%s", "abc")
         check("%s/%d", "x", 3)

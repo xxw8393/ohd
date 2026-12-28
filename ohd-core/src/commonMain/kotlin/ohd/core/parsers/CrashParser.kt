@@ -98,6 +98,40 @@ object CrashParser {
         )
     }
 
+    private val TID_LINE = Regex("""^Tid:\s*(\d+)""")
+    private val PID_LINE = Regex("""^(?:Pid|PID):\s*(\d+)""")
+    private val STACK_END = setOf(
+        "Other thread info:", "Memory near registers:", "FaultStack:", "Maps:", "OpenFiles:", "HiLog:",
+    )
+
+    /**
+     * 只留符号化需要看的部分：第一个 `Tid:` 之前的头部（设备/构建/原因/页面轨迹/freeze 的 mainHandler），
+     * 加上目标线程的一整块——cppcrash 取 `Fault thread info:` 下的线程（含寄存器），
+     * 其余（appfreeze 等）取 Tid == Pid 的主线程。其它线程、内存、Maps、HiLog 都丢掉：
+     * 真机 cppcrash 全文约 1MB / 1.5 万行，其中这部分只占几百行。
+     * 没有 `Tid:` 的日志（如纯 jscrash）原样返回。
+     */
+    fun stackPart(raw: String): String {
+        val lines = raw.lines()
+        val tids = lines.indices.filter { TID_LINE.containsMatchIn(lines[it].trim()) }
+        if (tids.isEmpty()) return raw
+        val head = tids.first()
+        val faultSection = lines.subList(0, head).indexOfLast { it.trim() == "Fault thread info:" }
+        val start = if (faultSection >= 0) {
+            head
+        } else {
+            val pid = lines.subList(0, head).firstNotNullOfOrNull { PID_LINE.find(it.trim())?.groupValues?.get(1) }
+            tids.firstOrNull { pid != null && TID_LINE.find(lines[it].trim())?.groupValues?.get(1) == pid } ?: head
+        }
+        var end = start + 1
+        while (end < lines.size) {
+            val t = lines[end].trim()
+            if (TID_LINE.containsMatchIn(t) || t in STACK_END) break
+            end++
+        }
+        return (lines.subList(0, head) + lines.subList(start, end)).joinToString("\n")
+    }
+
     fun parseFrame(line: String): NativeFrame? {
         val m = FRAME_HEAD.find(line) ?: return null
         val index = m.groupValues[1].toIntOrNull() ?: return null

@@ -82,7 +82,16 @@ dist\build.bat             # 只构建（Windows）
 
 同事在 Windows/Linux 上第一次用，先跑 `selftest`；失败项原样贴回即可定位。
 
-每次操作的证据落在当前目录的 `ohd-evidence/device/<时间戳>-<能力>/`（含 `manifest.json`）。打好的证据包在 `ohd-evidence/cases/`。换位置用 `--session-root`。
+证据统一放在**证据根**下，不随执行目录变：默认 `~/ohd-evidence`，改用 `ohd config set OHD_EVIDENCE_ROOT <目录>`（或同名环境变量）。
+
+```
+~/ohd-evidence/
+├── device/<时间戳>-<能力>[-<设备>]/   # 每次操作一个会话（含 manifest.json）
+├── cases/<名称>/                      # ohd bundle 打出的证据包（及 .zip）
+└── record/record-<设备>-<时间>.ohd     # ohd record 录下的脚本
+```
+
+单次命令想落到别处用 `--session-root`。旧版本在各执行目录下留的 `./ohd-evidence/device/` 不会自动搬迁；在那个目录里执行 `ohd bundle` 仍会一并收进来。
 
 ## 当前能力
 
@@ -90,7 +99,7 @@ dist\build.bat             # 只构建（Windows）
 |---|---|
 | 环境 | `doctor`（hdc/设备/uitest/faultlog/llvm/磁盘）、`selftest`（离线自检）、`env-dump`（设备指纹） |
 | 观测 | `tree`（节点树+中心点）、`shot`（截图+网格/十字/节点框）、`video`（录屏：Android/iOS 模拟器 mp4、OHOS 截帧合成 gif）、`mem`（Pss/GL/Graph 分类）、`cpu`（占用/进程/逐核频率）、`log`（start/stop/snap/count/save）、`watch`（CSV+斜率/阶梯/平台期）、`dmabuf`（DMA 快照与增量） |
-| 动作 | `tap`（点击/双击/长按）、`input`（文本/滑动/拖拽/按键）、`replay`（回放 .ohd 脚本）、`record`（录到 `ohd-evidence/record/record-<设备>-<时间>.ohd`，回放前冷启动入口） |
+| 动作 | `tap`（点击/双击/长按）、`input`（文本/滑动/拖拽/按键）、`replay`（回放 .ohd 脚本）、`record`（录到 `<证据根>/record/record-<设备>-<时间>.ohd`，回放前冷启动入口） |
 | 对比与崩溃 | `diff`（截图差异+热力图）、`crash`（故障列表/解析）、`sym`（llvm-addr2line+buildId 校验） |
 | 验收益 | `install`（覆盖安装）、`ab`（AB 对照） |
 | 扩展 | `ext`（列出/管理脚本扩展；`ohd <命令>` 直接命中 `.ohd/extensions/<命令>.{sh,py,java,bat}`，见下节） |
@@ -216,7 +225,13 @@ ohd path <hilog.txt> --bundle com.example.app --out replay.ohd   # hilog 页面�
 ohd crash                             # 故障列表
 ohd crash --latest --details          # 最新一条原文+解析
 ohd summary                           # 历次会话一张表（哪轮崩、内存怎么走、证据齐不齐）
-ohd bundle --redact --report --zip    # 近 2h 合并 + 缺陷单 + zip（缺件 exit 4）
+ohd bundle --redact --report --zip    # 近 2h 内有过活动的会话合并 + 缺陷单 + zip（缺件 exit 4）
+ohd bundle --device <sn> --report     # 只收该设备；会话未记录设备（长跑被强杀）时从在线设备补指纹
+```
+
+`bundle` 在任意目录执行结果都一样：扫描证据根的 `device/`，证据包写到证据根的 `cases/`（`--out` 可改）。窗口按**最后一次写入**算，3h 的 monkey 刚跑完也会入选；还在跑或被杀的会话（manifest 停在 `status: running`）按文件名推断产物。扩展经 ohd 运行时也有会话，按扩展的产物声明收进包内 `ext/<会话名>/`（见下方「扩展产物声明」）。
+
+```bash
 ohd analyze                           # 离线复核证据包缺件/完备性（不碰设备）
 ohd triage <automation-captures/YYYYMMDD-…>              # REPORT → 调查赛道
 ohd triage CAPTURE --reverify --bundle com.tencent.compose   # 按赛道短跑复验水位
@@ -248,7 +263,18 @@ ohd sym --crash faultlog.txt --so-dir /path/debugShared --no-auto-so
 
 # 救急：Build-ID 不匹配仍出符号（结果可能错位）
 ohd sym --crash faultlog.txt --so-dir /path/libs --allow-mismatch
+
+# 人读版默认写进会话目录 NNN-symbolized-<故障名>.txt；也可指定路径
+ohd sym --crash faultlog.txt --out faultlog.symbolized.txt
+
+# 批量：从设备并发拉取并逐条符号化（--kind: crash=cppcrash/jscrash，freeze=appfreeze/sysfreeze，其余 other）
+ohd sym all                                   # 设备上全部
+ohd sym all --since 2h --kind crash           # 近 2 小时的 crash（给了 --since 可省略 all）
+ohd sym --since "2026-12-28 09:30" --kind freeze --out ./syms   # 绝对时间按设备本地时间
+ohd sym latest --kind freeze                  # 最新一条 freeze
 ```
+
+人读版只保留头部信息 + 崩溃线程（freeze 为主线程）栈，在每个 native 帧下插一行 `-> 函数 at 文件:行`（缺 so 的系统库帧不标注），完整原文另存为 `NNN-faultlog-<故障名>.txt`，三份产物共用设备故障名（如 `cppcrash-com.x-20020249-20261226095422`）。`ohd bundle` 把窗口内所有会话的崩溃/freeze 按故障名去重后全量收进 `crash/`，平铺为 `<故障名>.log`/`.symbols.json`/`.symbolized.txt`，另有 `crash/index.json` 列出全部条目并标出主崩溃（cppcrash > jscrash > appfreeze，同级取最新）；report/analyze 的摘要和栈取自主崩溃，并附全部崩溃表。批量时注意 `--all` 是全局「所有设备」开关，批量全部要写位置参数 `all`。
 
 需要 llvm-addr2line：`ohd doctor` 会查；也可用 `--llvm` / `ohd config set OHD_LLVM_ADDR2LINE`。
 
@@ -368,9 +394,46 @@ ohd ext which uitest       # 看解析到哪个文件
 | `OHD_SELF` | ohd 启动入口，脚本里可直接 `"$OHD_SELF" tree` |
 | `OHD_HDC` / `OHD_LLVM` | 解析后的 hdc / llvm 路径 |
 | `OHD_DEVICE` | `--device` 指定的设备 |
-| `OHD_SESSION_ROOT` | 产物根目录 |
+| `OHD_EVIDENCE_ROOT` | 证据根（默认 `~/ohd-evidence`） |
+| `OHD_SESSION_ROOT` | 会话根（默认 `<证据根>/device`，`--session-root` 可改） |
+| `OHD_SESSION_DIR` | 本次扩展的会话目录（`--no-archive` 时不注入） |
 | `OHD_JSON` | 调用方传了 `--json` 时为 `1` |
 | `OHD_EXT` | 当前生效的扩展目录列表 |
+
+### 扩展产物声明
+
+扩展要告诉 ohd 两件事：产物**在哪**、每个文件**是什么**。
+
+**在哪**：直接写进 `$OHD_SESSION_DIR`；或写在自己的目录里，再在 `$OHD_SESSION_DIR/external.json` 放 `{"dirs": ["/abs/out"]}`。退出后 ohd 登记产物；什么都没留下的空会话会被删掉。
+
+**是什么**：在脚本前 40 行的注释里声明（`#`、`//`、`rem`、`--` 开头都认）：
+
+```python
+#!/usr/bin/env python3
+# @ohd OHOS automation scene capture: hilog+mem+REPORT during monkey/soak
+# @ohd-collect report REPORT.md
+# @ohd-collect log hilog_filtered.log
+# @ohd-collect metrics memory_samples.csv skia_samples.csv owned_samples.csv dmabuf_series.csv
+# @ohd-ignore capture.pid
+```
+
+| 类别 | bundle 怎么用 |
+|---|---|
+| `log` | 应用日志，计入完备性「应用日志窗口」 |
+| `metrics` | 指标时间序列，计入完备性「指标时间序列」 |
+| `crash` | 崩溃原文，与其它会话的崩溃按故障名去重，收进 `crash/` |
+| `frames` | 截图，计入完备性「界面截图帧」 |
+| `report` | 扩展自己的分析报告，在证据包 README / report.md 里置顶列出 |
+| `other` | 原样收进 `ext/<会话名>/` |
+
+glob 相对产物目录：不含 `/` 时匹配任意层的文件名，`*` 不跨目录，`**` 跨目录，不分大小写；一个文件命中多条时取先声明的。没命中任何声明的文件按 `other` 收；`@ohd-ignore` 的不收。声明随会话写进 `manifest.json`（`extensionSpec`），事后改脚本不影响已跑完的会话。
+
+```bash
+ohd ext check <名称>             # 看声明、报错（未知类别 exit 2）
+ohd ext check <名称> <产物目录>  # 演示目录里每个文件会被归到哪类
+```
+
+没声明的扩展照样收，但只进 `ext/`、不计入完备性，`ohd ext list` 和 `bundle` 都会提示补声明。
 
 约定：参数**原样透传**（ohd 不解析脚本的选项）；stdout/stderr 直通，退出码原样返回；与内置能力重名时**内置优先**；扩展自身出错不影响 ohd 启动。
 

@@ -12,6 +12,7 @@ import ohd.platform.RuntimeInfo
 import ohd.platform.Stdio
 import ohd.platform.runProcessInheritIo
 import ohd.platform.spawnStreaming
+import ohd.platform.exitCodeOf
 import ohd.platform.isProcessAlive
 import ohd.platform.killProcess
 import ohd.platform.listDescendantPids
@@ -35,6 +36,9 @@ data class Extension(
     val file: OhdPath,
     val kind: ExtKind,
     val summary: String,
+    /** 头部 `@ohd-collect` / `@ohd-ignore` 声明，见 [ExtSpec]。 */
+    val spec: ExtSpec = ExtSpec.EMPTY,
+    val specErrors: List<String> = emptyList(),
 ) {
     val dir: OhdPath? get() = file.parent
 }
@@ -114,8 +118,13 @@ object Extensions {
             ".cmd" -> ExtKind.CMD
             else -> return null
         }
-        return Extension(name, file, kind, summaryOf(file, kind))
+        val head = runCatching { fs.headLines(file, HEADER_LINES) }.getOrDefault(emptyList())
+        val (spec, errors) = ExtSpec.parse(head)
+        return Extension(name, file, kind, summaryOf(head, kind), spec, errors)
     }
+
+    /** 头部声明只看前这么多行：读大脚本全文不划算。 */
+    private const val HEADER_LINES = 40
 
     /** 平台偏好：数字小的优先。Windows 上 shell 脚本基本跑不了，排最后。 */
     fun rank(kind: ExtKind): Int = if (Platform.isWindows) {
@@ -281,7 +290,7 @@ object Extensions {
         if (strippedTotal > 0) {
             Stdio.errLine("  （已过滤 $strippedTotal 行中的控制序列；需要原样输出用 --ext-raw）")
         }
-        return 0
+        return exitCodeOf(pid) ?: 0
     }
 
     /**
@@ -310,7 +319,8 @@ object Extensions {
         hdc?.takeIf { it.isNotBlank() }?.let { put("OHD_HDC", it) }
         llvm?.takeIf { it.isNotBlank() }?.let { put("OHD_LLVM", it) }
         device?.takeIf { it.isNotBlank() }?.let { put("OHD_DEVICE", it) }
-        sessionRoot?.let { put("OHD_SESSION_ROOT", it.toAbsolutePath().toString()) }
+        put(ohd.core.Session.ROOT_KEY, ohd.core.Session.evidenceRoot().toString())
+        put("OHD_SESSION_ROOT", (sessionRoot ?: ohd.core.Session.defaultRoot()).toAbsolutePath().toString())
         if (json) put("OHD_JSON", "1")
         if (ascii) put("OHD_ASCII", "1")
         put("OHD_EXT", roots(OhdPath.of("").toAbsolutePath()).joinToString(Env.pathSeparator) { it.toString() })
@@ -323,13 +333,10 @@ object Extensions {
         env["OHD_PYTHON"] ?: Env.getRaw("OHD_PYTHON")
         ?: if (Platform.isWindows) "python" else "python3"
 
-    /** 从 `@ohd` 注释取一行摘要；没有就退化成「python 扩展」。 */
-    private fun summaryOf(file: OhdPath, kind: ExtKind): String = runCatching {
-        // 只看前 10 行，命中第一条即定稿。用 headLines 而不是 forEachLine：
-        // 后者不能中途 break，会把大脚本整个读完。
-        fs.headLines(file, 10)
-            .firstNotNullOfOrNull { SUMMARY_RE.find(it)?.groupValues?.get(1)?.trim()?.take(80) }
-    }.getOrNull() ?: "${kind.label} 扩展"
+    /** 从前 10 行的 `@ohd` 注释取一行摘要；没有就退化成「python 扩展」。 */
+    private fun summaryOf(head: List<String>, kind: ExtKind): String =
+        head.take(10).firstNotNullOfOrNull { SUMMARY_RE.find(it)?.groupValues?.get(1)?.trim()?.take(80) }
+            ?: "${kind.label} 扩展"
 
     /**
      * 探测 ohd 自身的启动入口，供脚本回调。

@@ -123,7 +123,7 @@ ohd shot --out "C:\Program Files\ohd-test"
 ### 4.3 反斜杠
 
 ```bash
-ohd bundle --session ohd-evidence\device\20260101-120000-replay --out out
+ohd bundle --session %USERPROFILE%\ohd-evidence\device\20260101-120000-replay --out out
 ```
 
 **预期**：正反斜杠都能识别入口。

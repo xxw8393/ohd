@@ -1,3 +1,50 @@
+# Release Notes — ohd v0.6.0
+
+> 发布日期：2026-12-28 · 相对 `v0.5.0`（`53b4014`）
+
+---
+
+### 概要
+
+- **统一证据根（不随执行目录变）**：
+  - 所有证据落在同一个根：默认 `~/ohd-evidence`，`ohd config set OHD_EVIDENCE_ROOT <目录>`（或同名环境变量）可改；其下 `device/`（会话）、`cases/`（证据包）、`record/`（录制脚本）。
+  - `ohd bundle` 在任意目录执行结果相同；`--session-root` 仍可单次改会话位置。
+  - 扩展脚本新注入 `OHD_EVIDENCE_ROOT`，`OHD_SESSION_ROOT` 未指定时默认 `<证据根>/device`。
+- **扩展产物声明规范**：
+  - 扩展在脚本前 40 行注释里声明 `@ohd-collect <类别> <glob>...` / `@ohd-ignore <glob>...`；类别 `log` / `metrics` / `frames` 计入完备性，`crash` 并入 `crash/` 按故障名去重，`report` 在证据包 README / report.md 置顶列出，`other` 原样收。
+  - 声明随会话写入 `manifest.json`（`extensionSpec`），被强杀的会话也按声明分类；产物写进 `$OHD_SESSION_DIR`，或在其中放 `external.json` 指向外部目录。
+  - 新增 `ohd ext check <名称> [产物目录]`：列声明、报未知类别（exit 2）、演示目录里每个文件的归类；`ohd ext list` 增加「产物声明」列。
+  - `ohos_automation_scene_capture` 已按此约定：不给 `--out-dir` 直接写进会话，给了就留指针。
+- **崩溃符号化（`ohd sym`）**：
+  - 生成人读版 `NNN-symbolized-<故障名>.txt`：头部信息 + 崩溃线程（freeze 为主线程）栈，每个 native 帧下插 `-> 函数 at 文件:行`；原文另存 `NNN-faultlog-<故障名>.txt`，三份产物共用设备故障名。
+  - 批量：`sym all` / `sym latest` / `--since <2h|绝对时间>` / `--kind crash,freeze,other`，设备文件并发拉取。
+  - 提速：只解析栈段而非全文；本地找不到对应 Build-ID 的 so 直接跳过该帧；同一 so 的全部地址一次交给 `llvm-addr2line`（JSON 输出，不支持时逐帧回退）；so 索引与选择结果缓存；跳过非 ELF 的 linker script。
+  - `crash` 与 `sym` 对齐：拉下来的原文同样按故障名命名；`monitor` / `monkey` 留存的 faultlog 也带故障名。
+- **证据包（`ohd bundle`）**：
+  - 窗口内所有会话的崩溃/freeze 按故障名去重后全量收进 `crash/`，平铺为 `<故障名>.log` / `.symbols.json` / `.symbolized.txt`，另有 `crash/index.json` 标出主崩溃（cppcrash > jscrash > appfreeze，同级取最新）；`report` / `analyze` 摘要取主崩溃并附全部崩溃表。
+  - 窗口按会话**最后一次写入**算（默认 2h），长跑刚结束也会入选；还在跑或被杀的会话（manifest 停在 `status: running`）按文件名推断产物。
+  - `--device` 只收该设备，会话没记录设备指纹时从在线设备补；`monitor` 采样表计入「指标时间序列」。
+  - 执行目录下旧位置 `./ohd-evidence/device/` 的会话仍会一并收进来，并提示其位置。
+
+### 修复
+
+- **Native 下扩展跑完 `ohd` 不退出**：子进程退出后未被回收成为僵尸，`isProcessAlive` 仍判为存活，manifest 永远停在 `running`；`--all` 多设备等待同样受影响。现在 native 用 `WNOHANG` 回收并记下退出码。
+- **扩展与 `--all` 的退出码被吞成 0**：新增 `exitCodeOf(pid)`，扩展退出码原样返回；`--all` 汇总显示每台真实退出码，有失败时整体非 0。
+- **`monitor` 结束时崩溃 `Fmt 不支持格式符 '%+'`**：`Fmt` 支持 `%+d` / `%+f`，并与 JDK 对拍。
+- **能力中途抛异常时不写 manifest**：改为 `finally` 中写；会话创建即写 `status: running` 占位，结束改为 `finished`。
+
+### 兼容性
+
+- 证据默认位置从「执行目录下 `./ohd-evidence`」改为 `~/ohd-evidence`。旧目录不自动迁移；需要时手动移到证据根的 `device/` 下。
+- 单测通过 `OHD_EVIDENCE_ROOT` / `OHD_CONFIG` 隔离到 `build/tmp`，不再写用户证据根、不读用户配置。
+
+### 单测
+
+- 新增 `ExtSpecTest`（声明解析、未知类别、glob 匹配、忽略、JSON 往返）、`CrashIndexKeyTest`、`DetachedTest.exitedStreamingChildIsNotAliveAndReportsCode`、`FmtCrossCheckTest.matchesJdkOnPlusSign`。
+- `BundleTest` 覆盖崩溃去重配对、长跑按活动时间入选、旧位置会话兼容、被杀会话推断、扩展声明分类与忽略。
+
+---
+
 # Release Notes — ohd v0.5.0
 
 > 发布日期：2026-12-26 · 相对 `v0.4.0`

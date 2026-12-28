@@ -116,6 +116,13 @@ expect fun spawnStreaming(
  */
 expect fun isProcessAlive(pid: Long): Boolean
 
+/**
+ * 本进程用 [spawnStreaming] / [spawnDetached] 起的子进程的退出码；
+ * 还在跑、不是本进程起的、或平台拿不到（Windows）时 null。被信号杀掉记为 128+信号。
+ * 须在 [isProcessAlive] 返回 false 之后调用。
+ */
+expect fun exitCodeOf(pid: Long): Int?
+
 /** 结束进程（SIGKILL）。失败返回 false，不抛异常。 */
 expect fun killProcess(pid: Long): Boolean
 

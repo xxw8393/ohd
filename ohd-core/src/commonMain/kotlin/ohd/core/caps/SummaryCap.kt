@@ -63,7 +63,7 @@ class SummaryCap : Capability {
 
     override fun run(ctx: RunContext): Int {
         val started = Env.nowMillis()
-        val root = Session.defaultRoot(OhdPath.of("").toAbsolutePath())
+        val root = Session.defaultRoot()
         if (!fs.isDirectory(root)) {
             ctx.out.note("NO_SESSION", "warn", "还没有任何会话（$root）")
             return ExitCode.OK
@@ -141,7 +141,7 @@ class SummaryCap : Capability {
             (if (unfinished > 0) "，$unfinished 个未收尾（可能是上次中断的）" else "") + "。")
         if (crashed > 0) {
             val first = picked.first { it.crashed }
-            ctx.out.info("崩溃会话直接打包：ohd bundle --session ${Session.EVIDENCE_DIR}/device/${first.session}")
+            ctx.out.info("崩溃会话直接打包：ohd bundle --session ${root.resolve(first.session)}")
         }
         return ExitCode.OK
     }

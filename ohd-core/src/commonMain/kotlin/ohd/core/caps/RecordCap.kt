@@ -219,7 +219,7 @@ class RecordCap : Capability {
     private fun scriptPath(ctx: RunContext, hdc: Hdc): OhdPath {
         val device = hdc.connectKey?.takeIf { it.isNotBlank() }
             ?: throw OhdError(ExitCode.NO_DEVICE, "没有设备序列号，不能给录制文件命名")
-        return Session.recordScript(device, ctx.cwd)
+        return Session.recordScript(device)
     }
 
     private fun mainAbility(hdc: Hdc, session: Session?, bundle: String): String {

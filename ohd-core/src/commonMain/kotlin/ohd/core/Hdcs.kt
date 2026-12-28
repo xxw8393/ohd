@@ -22,7 +22,7 @@ object Hdcs {
     fun session(ctx: RunContext, capability: String): Session? {
         if (!ctx.archive) return null
         ctx.sessions.firstOrNull { it.capability == capability }?.let { return it }
-        val s = Session.create(capability, ctx.sessionRoot, ctx.cwd, label = ctx.options.str("device"))
+        val s = Session.create(capability, ctx.sessionRoot, label = ctx.options.str("device"))
         ctx.sessions.add(s)
         return s
     }
@@ -88,7 +88,7 @@ class JsonObjectLite(private val raw: String) {
 }
 
 fun defaultStateFile(root: OhdPath?, label: String? = null): OhdPath {
-    val base = root ?: Session.defaultRoot(OhdPath.of("").toAbsolutePath())
+    val base = root ?: Session.defaultRoot()
     // 并行时每台设备的日志流状态必须独立，否则 log stop 会停错设备
     val suffix = Self.safeLabel(label)?.let { "-$it" } ?: ""
     return base.resolve("log-state$suffix.json")

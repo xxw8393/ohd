@@ -6182,3 +6182,50 @@ t1.png: PNG image data, 1280 x 2832, 8-bit/color RGBA, non-interlaced
 **当前边界**：`ohd-image` 仍是 JVM 模块（编码/标注仍用 AWT），但**解码这一环已可跨平台**。
 `OhdPath` 侧 native 编译已通过；把 image 整体搬 K/N 还需处理 PNG 编码（差异热力图）与
 GIF 编码，那是独立一段活。
+
+## 100. 统一证据根、扩展产物声明与崩溃去重打包（2026-12-28，v0.6.0）
+
+> 上下文：分支 `main`，基线 `53b4014`（v0.5.0）。关键路径：`ohd-core/.../Session.kt`、
+> `ext/ExtSpec.kt`、`ext/ExtArtifacts.kt`、`caps/BundleCap.kt`、`analysis/CrashIndex.kt`、
+> `ohd-platform/src/nativeMain/.../Process.kt`。本节只追加，不改写上文按 `ohd-evidence/...`
+> 相对路径记录的历史证据（那些是当时在执行目录下落盘的真实位置）。
+
+### 100.1 证据根不随执行目录变
+
+旧行为：会话落在 `<cwd>/ohd-evidence/device/`。同一台设备在 A 目录跑 monkey、在 B 目录跑
+scene_capture、在 C 目录打包，证据散在三处，`bundle` 只看当前目录，用户得记住「在哪跑的」。
+
+现行：一个证据根 `Session.evidenceRoot()`——默认 `~/ohd-evidence`，`OHD_EVIDENCE_ROOT`
+（`ohd config` 优先于进程环境）可改；`device/`、`cases/`、`record/` 都在其下。
+`bundle` 扫描证据根 + `--session-root` + 执行目录下的旧位置（兼容已有数据，不自动迁移）。
+曾试过「全局会话索引文件 + 当前目录」，放弃：索引与磁盘会不一致，且仍需解释「包写在哪」。
+
+### 100.2 扩展产物声明
+
+扩展产物的用途只有扩展自己知道，按文件名猜（旧 `kindOf`）会误判也无法扩展。改为脚本头部声明：
+
+```
+# @ohd-collect <log|metrics|crash|frames|report|other> <glob>...
+# @ohd-ignore <glob>...
+```
+
+- 解析只读前 40 行（`Extensions.HEADER_LINES`）；未知类别记为错误，由 `ohd ext check` 报，不阻断执行。
+- 声明在**开跑时**随占位 manifest 写入（`extensionSpec`），所以被强杀、manifest 停在
+  `running` 的会话也能分类；事后改脚本不影响已跑完的会话。
+- 产物位置：写进 `$OHD_SESSION_DIR`，或放 `external.json` 指向外部目录。空会话退出时删除。
+- `crash` 类进 `crash/` 参与全局去重；`log`/`metrics`/`frames` 参与完备性；`report` 置顶列出。
+
+### 100.3 崩溃按故障名去重、平铺
+
+设备故障名（如 `cppcrash-com.x-20020249-20261226095422`）是同一次崩溃的天然主键：原文、
+`symbols.json`、`symbolized.txt` 都带它，`bundle` 按它去重并配对，平铺为 `crash/<故障名>.*`，
+不按崩溃建子目录（浏览成本高）。`crash/index.json` 标主崩溃（cppcrash > jscrash > appfreeze，
+同级取最新）。没有故障名的旧产物从正文（Module/Pid/Uid/时间）拼出同形键。
+
+### 100.4 Native 扩展等待挂死
+
+`spawnStreaming` 起的子进程在 native 上无人 `waitpid`，退出后为僵尸，`kill(pid, 0)` 仍成功，
+`isProcessAlive` 的约定（僵尸算不活）被违反，`ohd <扩展>` 与 `--all` 的等待循环永不结束。
+修复：native `isProcessAlive` 先 `waitpid(WNOHANG)` 回收本进程子进程并缓存退出码，
+非子进程（ECHILD）退回 `kill(pid, 0)`；新增 `exitCodeOf(pid)`，扩展与 `--all` 不再把退出码吞成 0。
+真机验证：scene_capture 收 SIGINT 后 manifest 为 `finished`；探针扩展 `exit 3` 原样返回。

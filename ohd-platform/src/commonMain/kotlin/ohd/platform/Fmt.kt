@@ -41,8 +41,13 @@ object Fmt {
                 i += 2
                 continue
             }
-            // 解析 %[0][width][.precision]spec
+            // 解析 %[+][0][width][.precision]spec
             var j = i + 1
+            var plus = false
+            if (j < pattern.length && pattern[j] == '+') {
+                plus = true
+                j++
+            }
             var zeroPad = false
             if (j < pattern.length && pattern[j] == '0') {
                 zeroPad = true
@@ -71,13 +76,18 @@ object Fmt {
             val spec = pattern[j]
             val arg = args.getOrNull(ai)
             ai++
+            if (plus && spec != 'd' && spec != 'f') {
+                throw IllegalArgumentException("Fmt 的 '+' 只支持 %d / %f（pattern=$pattern）")
+            }
+            // JDK 语义：'+' 给非负数补正号（-0.0 仍是负号）
+            fun signed(s: String) = if (plus && !s.startsWith("-")) "+$s" else s
             when (spec) {
                 'd' -> {
                     val v = (arg as? Number)?.toLong() ?: arg?.toString()?.toLongOrNull() ?: 0L
-                    sb.append(pad(v.toString(), width, zeroPad))
+                    sb.append(pad(signed(v.toString()), width, zeroPad))
                 }
                 's' -> sb.append(pad(arg?.toString() ?: "null", width, zeroPad))
-                'f' -> sb.append(formatDouble((arg as? Number)?.toDouble() ?: 0.0, precision, width, zeroPad))
+                'f' -> sb.append(pad(signed(formatDouble((arg as? Number)?.toDouble() ?: 0.0, precision, 0, false)), width, zeroPad))
                 'x' -> {
                     val v = (arg as? Number)?.toLong() ?: 0L
                     sb.append(pad(v.toString(16), width, zeroPad))

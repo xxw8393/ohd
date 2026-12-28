@@ -26,9 +26,10 @@ private val OHOS_FAULT_NAME_RE = Regex("""[a-z]+-[A-Za-z0-9._]+-\d+-\d{14}.*""")
 class CrashCap : Capability {
     override val name = "crash"
     override val summary = "抓崩溃：列故障文件 / 取最新一条 / 解析 reason 与栈"
-    override val usage = "ohd crash [list|latest|<faultlog>] [--name <file>] [--details] [--limit N] [--json]"
-    override val example = "ohd crash list --details --limit 20"
-    override val accepts: Set<String> = setOf("details", "limit", "name", "list", "latest")
+    override val usage = "ohd crash [list|latest|<faultlog>] [--name <file>] [--kind crash,freeze,other] [--since <2h|2026-12-28 09:30>] [--details] [--limit N] [--json]\n" +
+        "       list 按时间倒序；latest 取匹配条件的最新一条（OHOS）"
+    override val example = "ohd crash list --kind crash --since 1d"
+    override val accepts: Set<String> = setOf("details", "limit", "name", "list", "latest", "kind", "since")
 
     /** `list` / `latest` / 直接给故障文件名。 */
     override val maxPositionals = 1
@@ -47,7 +48,24 @@ class CrashCap : Capability {
         val listOnly = isList
         val explicit = ctx.options.str("name")
             ?: pos?.takeIf { !isList && !it.equals("latest", ignoreCase = true) }
-        val names = fetchList(ctx, hdc, session)
+        val kinds = FaultNames.parseKinds(ctx.options.str("kind"))
+        val since = ctx.options.str("since")?.let { FaultNames.parseSinceStamp(it) }
+        val all = fetchList(ctx, hdc, session)
+        // OHOS 故障文件名自带类型前缀和时间戳：按时间倒序（设备列表是按文件名排的，首条并不是最新），再按条件筛。
+        // Android/iOS 的条目没有这两样，筛选无从谈起，只提示不生效。
+        val names = if (hdc.kind == DeviceKind.OHOS) {
+            all.filter { since == null || (FaultNames.stampOf(it) ?: "") >= since }
+                .filter { kinds == null || FaultNames.kindOf(it) in kinds }
+                .sortedByDescending { FaultNames.stampOf(it) ?: "" }
+        } else {
+            if (kinds != null || since != null) ctx.out.note("FILTER_IGNORED", "warn", "--kind / --since 仅对 OHOS 故障文件名生效")
+            all
+        }
+        if (names.isEmpty() && all.isNotEmpty() && explicit == null) {
+            ctx.out.note("NO_MATCH", "warn", "设备共 ${all.size} 条故障日志，按 --kind / --since 没有匹配")
+            if (listOnly) return ExitCode.OK
+            throw OhdError(ExitCode.ASSERT_FAILED, "没有匹配条件的崩溃日志", "去掉 --kind / --since，或 ohd crash list 看全部")
+        }
         // 显式 --name 时不要求列表非空：用户可能直接指定一个不在当前列表里的历史报告
         if (names.isEmpty() && explicit == null) {
             ctx.out.note(
@@ -72,7 +90,14 @@ class CrashCap : Capability {
                     put("files", buildJsonArray { shown.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
                 }, Env.nowMillis() - started)
             } else {
-                ctx.out.table(listOf("故障文件"), shown.map { listOf(it) })
+                if (hdc.kind == DeviceKind.OHOS) {
+                    ctx.out.table(
+                        listOf("时间", "类型", "故障文件"),
+                        shown.map { listOf(FaultNames.showStamp(FaultNames.stampOf(it) ?: ""), FaultNames.kindOf(it), it) },
+                    )
+                } else {
+                    ctx.out.table(listOf("故障文件"), shown.map { listOf(it) })
+                }
             }
             return ExitCode.OK
         }
@@ -112,7 +137,8 @@ class CrashCap : Capability {
         val report = if (hdc.kind == DeviceKind.ANDROID) AndroidCrashParser.parse(r.stdout, wanted)
                      else CrashParser.parse(r.stdout, wanted)
         val rawFile = session?.let { s ->
-            val p = s.nextPath("faultlog", "txt")
+            // 带上设备故障名：bundle 靠它去重，并与 sym 的产物配对
+            val p = s.nextPath(if (hdc.kind == DeviceKind.OHOS) "faultlog-${FaultNames.safeFileName(wanted)}" else "faultlog", "txt")
             Session.writeText(p, r.stdout)
             s.register(p, "faultlog")
             p
