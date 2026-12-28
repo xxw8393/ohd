@@ -33,9 +33,15 @@
 - **`monitor` 结束时崩溃 `Fmt 不支持格式符 '%+'`**：`Fmt` 支持 `%+d` / `%+f`，并与 JDK 对拍。
 - **能力中途抛异常时不写 manifest**：改为 `finally` 中写；会话创建即写 `status: running` 占位，结束改为 `finished`。
 
+### 发布包
+
+- 新增通用 JVM 包 `ohd-<版本>-jvm.zip`：只有 jar + `ohd` / `ohd.bat`，macOS / Linux / Windows 共用一份，需本机 JDK 21+（`dist/package-jvm.sh`）。
+- 原生包（darwin-arm64 / linux-x86_64 / windows-amd64）与按平台自带 JRE 的包照旧提供；选哪个见 README「发布包怎么选」。
+
 ### 兼容性
 
 - 证据默认位置从「执行目录下 `./ohd-evidence`」改为 `~/ohd-evidence`。旧目录不自动迁移；需要时手动移到证据根的 `device/` 下。
+- 构建与 JVM 包需要 JDK 21+（jar 一直按 `jvmToolchain(21)` 编译，此前文档误写为 17+）。
 - 单测通过 `OHD_EVIDENCE_ROOT` / `OHD_CONFIG` 隔离到 `build/tmp`，不再写用户证据根、不读用户配置。
 
 ### 单测

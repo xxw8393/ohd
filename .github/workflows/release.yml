@@ -49,6 +49,13 @@ jobs:
           chmod +x dist/build.sh dist/package.sh dist/ohd
           ./dist/package.sh
 
+      # 通用 JVM 包（只有 jar + ohd / ohd.bat，需本机 JDK 21+）与平台无关，只在一个 runner 上打。
+      - name: Package (universal JVM)
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          chmod +x dist/package-jvm.sh
+          ./dist/package-jvm.sh --skip-build
+
       # 原生包只有 posix 入口，Windows 走上面的 JVM 包。
       - name: Package (Unix, native)
         if: runner.os != 'Windows'

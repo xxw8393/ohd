@@ -20,7 +20,7 @@ then consult DESIGN as needed).
 
 | Dependency | Notes |
 |---|---|
-| JDK 17+ | Confirmed present on the test/dev machines |
+| JDK 21+ | Needed to build and for the universal JVM package (jars target `jvmToolchain(21)`); native and bundled-runtime packages don't need it |
 | Xcode 15+ (optional) | iOS: `simctl` (simulator), `devicectl` (device); macOS only |
 | idb (optional) | iOS touch injection and UI hierarchy: `brew tap facebook/fb && brew install idb-companion` + `pip3 install fb-idb` |
 | hdc | Ships with the OpenHarmony SDK / DevEco Studio; or pass `--hdc` / set the `HDC` env var |
@@ -55,6 +55,18 @@ Output: `ohd-cli/build/install/ohd/bin/ohd`. If a Gradle distribution already ex
 
 Note that `dist/ohd` is a bash script, and **bash alone costs ~6 ms to start** — as much as the whole binary.
 To get the full benefit, install the symlink via `install-native.sh` (measured: 5.8 ms vs 12.5 ms through the script).
+
+### Which release package
+
+Each GitHub Release ships:
+
+| Package | Use it for | Needs a JDK |
+|---|---|---|
+| `ohd-<ver>-<platform>-native.zip` (darwin-arm64 / linux-x86_64), `ohd-windows-amd64-native.zip` | Everyday use: single file, fastest start | No |
+| `ohd-<ver>-jvm.zip` | One package for every OS; JVM-only features (image annotation / GIF / video frames) or A/B checks | Yes, 21+ |
+| `ohd-<ver>-<platform>.zip` | Bundled trimmed JRE + AppCDS (~40 ms start): JVM features without installing a JDK | No |
+
+Build the universal JVM package locally with `./dist/package-jvm.sh`; run `ohd` on macOS / Linux and `ohd.bat` on Windows.
 
 ### Choosing a runtime
 

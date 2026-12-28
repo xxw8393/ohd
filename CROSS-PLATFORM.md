@@ -217,7 +217,7 @@ GIF:       能播放 / 不循环 / 未生成
 | 平台 | 怎么得到 | 说明 |
 |---|---|---|
 | macOS（已有产物） | `ohd/dist/ohd-0.1.0-darwin-arm64.zip` | 27MB，直接解压 |
-| Linux | 源码目录跑 `./dist/package.sh` | 需要 JDK 17 + `zip`；产物按 `uname` 命名 |
+| Linux | 源码目录跑 `./dist/package.sh` | 需要 JDK 21 + `zip`；产物按 `uname` 命名 |
 | Windows | 源码目录跑 `dist\package.bat`（同 `package.sh` 逻辑，压缩用 PowerShell） | **未在真 Windows 上实测**，跑不通请把输出贴回来 |
 
 两个脚本做的事一样：`installDist` → `jlink` 生成 `runtime/`（约 40MB）→ 组装 `ohd`(`ohd.bat`) + `lib/` + `runtime/` + `README.txt` → 打 zip。

@@ -22,7 +22,7 @@
 
 | 依赖 | 说明 |
 |---|---|
-| JDK 17+ | 测试机/开发机已确认具备 |
+| JDK 21+ | 构建与通用 JVM 包需要（jar 按 `jvmToolchain(21)` 编译）；原生包和自带运行时的包不需要 |
 | Xcode 15+（可选） | iOS：`simctl`（模拟器）、`devicectl`（真机），仅 macOS |
 | idb（可选） | iOS 的触摸注入与 UI 层级：`brew tap facebook/fb && brew install idb-companion` + `pip3 install fb-idb` |
 | hdc | OpenHarmony SDK / DevEco Studio 自带；也可 `--hdc` 或 `HDC` 环境变量指定 |
@@ -54,6 +54,18 @@ dist\build.bat             # 只构建（Windows）
 
 注意 `dist/ohd` 是 bash 脚本，**光 bash 自身启动就要 6ms**，而二进制总共 6ms。
 要拿到全部优势必须用 `install-native.sh` 装软链（实测 5.8ms vs 脚本 12.5ms）。
+
+### 发布包怎么选
+
+GitHub Release 每个版本附这几类包：
+
+| 包 | 适合 | 需要 JDK |
+|---|---|---|
+| `ohd-<版本>-<平台>-native.zip`（darwin-arm64 / linux-x86_64）、`ohd-windows-amd64-native.zip` | 日常使用，单文件、启动最快 | 否 |
+| `ohd-<版本>-jvm.zip` | 任意平台通用一份；需要 JVM 独有能力（图像标注 / GIF / 视频帧）或做 A/B 对照 | 是，21+ |
+| `ohd-<版本>-<平台>.zip` | 自带精简 JRE + AppCDS（启动约 40ms），不想装 JDK 又要 JVM 能力 | 否 |
+
+通用 JVM 包本地用 `./dist/package-jvm.sh` 打；macOS / Linux 用 `ohd`，Windows 用 `ohd.bat`。
 
 ### 运行时选择
 
