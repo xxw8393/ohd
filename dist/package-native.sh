@@ -10,8 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="$(grep -m1 -E '^[[:space:]]*version *=' build.gradle.kts 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo 0.2.0)"
-VERSION="${VERSION:-0.2.0}"
+VERSION="$(grep -m1 -E '^[[:space:]]*version *=' build.gradle.kts 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo 0.6.0)"
+VERSION="${VERSION:-0.6.0}"
 
 # TARGET 是 K/N 的 target 名，GTASK 是对应的 Gradle 任务后缀（首字母大写，显式映射避免 sed \U 的 BSD/GNU 差异）
 case "$(uname -s)" in
